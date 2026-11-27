@@ -721,3 +721,91 @@ export async function bookingsList(db: Queryable, scope: Scope, f: ReportFilters
   ])
   return { rows, ...sums }
 }
+
+// ── Corporate: expenses ──────────────────────────────────────────────────────
+// Expense lines by the bill's date (expense_date), not by when they were
+// claimed. "Approved" is what finance accepted; claims still waiting and
+// claims approved but not yet paid back are counted apart.
+
+const EXPENSE_FROM = sql`expense_items i join employees e on e.id = i.employee_id left join expense_claims c on c.id = i.claim_id`
+
+function expenseWhere(clientId: string, f: ReportFilters): Sql {
+  return sql`i.client_id = ${clientId} and i.expense_date between ${f.from}::date and ${f.to}::date
+    ${f.department ? sql`and coalesce(nullif(e.department, ''), 'No department') = ${f.department}` : empty}
+    ${f.costCentre ? sql`and e.cost_centre = ${f.costCentre}` : empty}`
+}
+
+export interface ExpenseGroup { name: string; lines: number; approved: number }
+
+export interface ExpenseFigures {
+  totals: {
+    approved: number; approved_lines: number; claimed: number; rejected: number
+    waiting_claims: number; waiting_amount: number; oldest_waiting_days: number | null
+    unpaid: number; reimbursed: number; flagged_lines: number; claimed_lines: number
+  }
+  months: { month: string; approved: number | null }[]
+  categories: ExpenseGroup[]
+  departments: ExpenseGroup[]
+  employees: ExpenseGroup[]
+}
+
+const APPROVED = sql`i.line_status = 'approved'`
+
+export async function expenses(db: Queryable, clientId: string, f: ReportFilters): Promise<ExpenseFigures> {
+  const where = expenseWhere(clientId, f)
+  const group = (key: Sql) => many<ExpenseGroup>(db, sql`
+    select ${key} as name, count(*)::int as lines, coalesce(sum(i.amount), 0)::float8 as approved
+    from ${EXPENSE_FROM} where ${where} and ${APPROVED}
+    group by 1 order by 3 desc, 1 limit 50`)
+  const [totals, waiting, months, categories, departments, people] = await Promise.all([
+    one<Omit<ExpenseFigures['totals'], 'waiting_claims' | 'waiting_amount' | 'oldest_waiting_days'>>(db, sql`
+      select coalesce(sum(i.amount) filter (where ${APPROVED}), 0)::float8 as approved,
+             count(*) filter (where ${APPROVED})::int as approved_lines,
+             coalesce(sum(i.amount) filter (where i.line_status <> 'draft'), 0)::float8 as claimed,
+             count(*) filter (where i.line_status <> 'draft')::int as claimed_lines,
+             coalesce(sum(i.amount) filter (where i.line_status = 'rejected'), 0)::float8 as rejected,
+             coalesce(sum(i.amount) filter (where ${APPROVED} and c.status in ('approved', 'partly_approved')), 0)::float8 as unpaid,
+             coalesce(sum(i.amount) filter (where ${APPROVED} and c.status = 'reimbursed'), 0)::float8 as reimbursed,
+             count(*) filter (where i.line_status <> 'draft'
+               and (coalesce(i.policy_flags->>'verdict', 'green') <> 'green' or coalesce(i.risk->>'level', 'ok') <> 'ok'))::int as flagged_lines
+      from ${EXPENSE_FROM} where ${where}`),
+    // Waiting now, whatever the period: the queue does not wait for a date range.
+    one<{ waiting_claims: number; waiting_amount: number; oldest_waiting_days: number | null }>(db, sql`
+      select count(*)::int as waiting_claims, coalesce(sum(total_claimed), 0)::float8 as waiting_amount,
+             (extract(day from now() - min(submitted_at)))::int as oldest_waiting_days
+      from expense_claims where client_id = ${clientId} and status = 'submitted'`),
+    many<{ month: string; approved: number | null }>(db, sql`
+      select to_char(m, 'YYYY-MM-DD') as month, x.approved
+      from generate_series(date_trunc('month', ${f.from}::date::timestamp), date_trunc('month', ${f.to}::date::timestamp), interval '1 month') as m
+      left join (select date_trunc('month', i.expense_date::timestamp) as at_month, sum(i.amount)::float8 as approved
+                 from ${EXPENSE_FROM} where ${where} and ${APPROVED} group by 1) x on x.at_month = m
+      order by m`),
+    group(sql`i.category_code`),
+    group(sql`coalesce(nullif(e.department, ''), 'No department')`),
+    group(sql`e.full_name`),
+  ])
+  return { totals: { ...totals, ...waiting }, months, categories, departments, employees: people }
+}
+
+// ── Corporate: GST input tax credit ──────────────────────────────────────────
+// Approved expense lines carrying a vendor GSTIN, for matching against GSTR-2B
+// before claiming input tax credit. Only what finance approved.
+
+export interface GstLine {
+  expense_date: string; vendor_gstin: string; invoice_no: string | null; merchant: string | null
+  taxable_value: number | null; cgst: number | null; sgst: number | null; igst: number | null; cess: number | null
+  amount: number; claim_no: string | null; employee: string
+}
+
+export const GST_ROWS = 5000
+
+export async function gstInputCredit(db: Queryable, clientId: string, f: ReportFilters): Promise<GstLine[]> {
+  return many<GstLine>(db, sql`
+    select to_char(i.expense_date, 'YYYY-MM-DD') as expense_date, i.vendor_gstin, i.invoice_no, i.merchant,
+           i.taxable_value::float8 as taxable_value, i.cgst::float8 as cgst, i.sgst::float8 as sgst, i.igst::float8 as igst,
+           i.cess::float8 as cess, i.amount::float8 as amount, c.claim_no, e.full_name as employee
+    from ${EXPENSE_FROM}
+    where ${expenseWhere(clientId, f)} and ${APPROVED} and i.vendor_gstin is not null
+    order by i.expense_date, i.vendor_gstin, i.invoice_no
+    limit ${GST_ROWS}`)
+}

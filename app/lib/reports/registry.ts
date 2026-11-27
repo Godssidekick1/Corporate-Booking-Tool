@@ -28,6 +28,8 @@ const CORPORATE_BUILDERS: Builders<typeof CORPORATE_CATALOG, ClientScope> = {
   approvals: corporate.approvals,
   trips: corporate.trips,
   patterns: corporate.patterns,
+  expenses: corporate.expenses,
+  gst: corporate.gst,
 }
 
 const TMC_BUILDERS: Builders<typeof TMC_CATALOG, TmcScope> = {

@@ -1768,6 +1768,244 @@ exports[`reports > every company report answers on the template’s bookings, as
 }
 `;
 
+exports[`reports > every company report answers on the template’s bookings, as recorded > expenses 1`] = `
+{
+  "chart": {
+    "kind": "series",
+    "points": [
+      {
+        "label": "Aug ’26",
+        "value": 0,
+      },
+      {
+        "label": "Sep ’26",
+        "value": 0,
+      },
+    ],
+    "title": "Approved by month",
+    "valueKind": "money",
+  },
+  "description": "Expenses employees claimed, by the date on the bill: what finance approved, what is waiting, and what has been paid back.",
+  "headline": [
+    {
+      "hint": "0 expenses",
+      "kind": "money",
+      "label": "Approved",
+      "value": 0,
+    },
+    {
+      "hint": "Nothing claimed in this period",
+      "kind": "money",
+      "label": "Rejected",
+      "value": 0,
+    },
+    {
+      "kind": "money",
+      "label": "Approved, not yet paid back",
+      "value": 0,
+    },
+    {
+      "kind": "money",
+      "label": "Paid back",
+      "value": 0,
+    },
+    {
+      "hint": "None",
+      "kind": "count",
+      "label": "Claims waiting now",
+      "value": 0,
+    },
+    {
+      "hint": "Over a limit, no receipt, a possible duplicate or an unclear photo",
+      "kind": "count",
+      "label": "Flagged expenses",
+      "value": 0,
+    },
+  ],
+  "key": "expenses",
+  "tables": [
+    {
+      "columns": [
+        {
+          "key": "name",
+          "kind": "text",
+          "label": "Category",
+        },
+        {
+          "key": "lines",
+          "kind": "count",
+          "label": "Expenses",
+        },
+        {
+          "key": "approved",
+          "kind": "money",
+          "label": "Approved",
+        },
+        {
+          "key": "share",
+          "kind": "percent",
+          "label": "Share",
+        },
+      ],
+      "key": "categories",
+      "rows": [],
+      "title": "By category",
+    },
+    {
+      "columns": [
+        {
+          "key": "name",
+          "kind": "text",
+          "label": "Department",
+        },
+        {
+          "key": "lines",
+          "kind": "count",
+          "label": "Expenses",
+        },
+        {
+          "key": "approved",
+          "kind": "money",
+          "label": "Approved",
+        },
+        {
+          "key": "share",
+          "kind": "percent",
+          "label": "Share",
+        },
+      ],
+      "key": "departments",
+      "rows": [],
+      "title": "By department",
+    },
+    {
+      "columns": [
+        {
+          "key": "name",
+          "kind": "text",
+          "label": "Employee",
+        },
+        {
+          "key": "lines",
+          "kind": "count",
+          "label": "Expenses",
+        },
+        {
+          "key": "approved",
+          "kind": "money",
+          "label": "Approved",
+        },
+        {
+          "key": "share",
+          "kind": "percent",
+          "label": "Share",
+        },
+      ],
+      "key": "employees",
+      "rows": [],
+      "title": "By employee (top 50)",
+    },
+  ],
+  "title": "Expenses",
+}
+`;
+
+exports[`reports > every company report answers on the template’s bookings, as recorded > gst 1`] = `
+{
+  "chart": null,
+  "description": "Approved expenses with a vendor GSTIN, to match against GSTR-2B before claiming input tax credit. Only bills in your company’s name qualify; check each against the portal.",
+  "headline": [
+    {
+      "kind": "count",
+      "label": "Invoices",
+      "value": 0,
+    },
+    {
+      "kind": "money",
+      "label": "Taxable value",
+      "value": 0,
+    },
+    {
+      "hint": "CGST ₹0 · SGST ₹0 · IGST ₹0",
+      "kind": "money",
+      "label": "GST on them",
+      "value": 0,
+    },
+  ],
+  "key": "gst",
+  "tables": [
+    {
+      "columns": [
+        {
+          "key": "date",
+          "kind": "date",
+          "label": "Bill date",
+        },
+        {
+          "key": "gstin",
+          "kind": "text",
+          "label": "Vendor GSTIN",
+        },
+        {
+          "key": "invoice",
+          "kind": "text",
+          "label": "Invoice no.",
+        },
+        {
+          "key": "merchant",
+          "kind": "text",
+          "label": "Vendor",
+        },
+        {
+          "key": "taxable",
+          "kind": "money",
+          "label": "Taxable value",
+        },
+        {
+          "key": "cgst",
+          "kind": "money",
+          "label": "CGST",
+        },
+        {
+          "key": "sgst",
+          "kind": "money",
+          "label": "SGST",
+        },
+        {
+          "key": "igst",
+          "kind": "money",
+          "label": "IGST",
+        },
+        {
+          "key": "cess",
+          "kind": "money",
+          "label": "Cess",
+        },
+        {
+          "key": "amount",
+          "kind": "money",
+          "label": "Invoice total",
+        },
+        {
+          "key": "claim",
+          "kind": "text",
+          "label": "Claim no.",
+        },
+        {
+          "key": "employee",
+          "kind": "text",
+          "label": "Employee",
+        },
+      ],
+      "key": "invoices",
+      "rows": [],
+      "title": "Invoices",
+    },
+  ],
+  "title": "GST input tax credit",
+}
+`;
+
 exports[`reports > every company report answers on the template’s bookings, as recorded > patterns 1`] = `
 {
   "chart": {

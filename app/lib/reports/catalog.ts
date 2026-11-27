@@ -17,6 +17,9 @@ export const CORPORATE_CATALOG = [
   { key: 'approvals', title: 'Approvals', filters: [] },
   { key: 'trips', title: 'Trips & budgets', filters: ['costCentre', 'billable'] },
   { key: 'patterns', title: 'Travel patterns', filters: ['department'] },
+  // Expense claims (app/lib/expenses): by the bill's date.
+  { key: 'expenses', title: 'Expenses', filters: ['department', 'costCentre'] },
+  { key: 'gst', title: 'GST input tax credit', filters: ['department'] },
 ] as const satisfies readonly CatalogEntry[]
 
 export const TMC_CATALOG = [
