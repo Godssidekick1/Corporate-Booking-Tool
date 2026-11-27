@@ -65,3 +65,6 @@ demo-logins.txt
 
 # npm run publish: deployment packages (built from the last commit)
 /publish/
+
+# receipt reader engine, copied from node_modules (scripts/copy-ocr-assets.mjs)
+/public/ocr/
