@@ -385,6 +385,12 @@ export async function supersede(db: Queryable, approvalIds: readonly string[]): 
     update approvals set status = 'superseded', actioned_at = now() where id = any(${[...approvalIds]})`)
 }
 
+// A withdrawn expense claim: its waiting steps leave the approvers' queues.
+export async function supersedePendingForClaim(db: Queryable, claimId: string): Promise<void> {
+  await exec(db, sql`
+    update approvals set status = 'superseded', actioned_at = now() where claim_id = ${claimId} and status = 'pending'`)
+}
+
 export type ApprovalStep = Pick<Row<'approvals'>, 'id' | 'tier' | 'status' | 'reason' | 'decision_note' | 'approver_id'>
 
 // The step a traveller cares about: the highest tier -- the one pending now,

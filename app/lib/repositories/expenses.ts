@@ -46,6 +46,22 @@ export async function receiptFile(db: Queryable, clientId: string, id: string): 
     select filename, content_type, bytes, employee_id from expense_receipts where id = ${id} and client_id = ${clientId}`)
 }
 
+// Who may open a receipt: the employee who uploaded it, an approver asked
+// to decide the claim that holds it, and the company's finance and admins.
+export async function mayViewReceipt(
+  db: Queryable, clientId: string, receiptId: string, viewer: { id: string; role: string },
+): Promise<boolean> {
+  if (viewer.role === 'finance' || viewer.role === 'admin') {
+    return !!(await maybeOne(db, sql`select 1 from expense_receipts where id = ${receiptId} and client_id = ${clientId}`))
+  }
+  return !!(await maybeOne(db, sql`
+    select 1 from expense_receipts r
+    where r.id = ${receiptId} and r.client_id = ${clientId}
+      and (r.employee_id = ${viewer.id}
+           or exists (select 1 from expense_items i join approvals a on a.claim_id = i.claim_id
+                      where i.receipt_id = r.id and a.approver_id = ${viewer.id}))`))
+}
+
 // A receipt not attached to any expense yet, uploaded by this employee: the
 // only kind an expense may be given (no borrowing someone else's file).
 export async function ownFreeReceipt(db: Queryable, clientId: string, employeeId: string, id: string): Promise<boolean> {
@@ -372,6 +388,70 @@ export async function saveClientCategory(db: Queryable, clientId: string, c: Cli
     values (${clientId}, ${c.code}, ${c.name}, ${c.gl_code}, ${c.active})
     on conflict (client_id, code) do update set name = excluded.name, gl_code = excluded.gl_code,
       active = excluded.active, updated_at = now()`)
+}
+
+// Who is asking: an active employee at a client, with the company's expense
+// switches. Null for TMC staff and unknown people.
+export interface ExpenseCallerRow {
+  id: string
+  client_id: string
+  role: string
+  full_name: string
+  expenses_enabled: boolean
+  expense_max_age_days: number
+  expense_receipt_required_above: number
+  expense_approval_mode: string
+}
+
+export async function callerRow(db: Queryable, employeeId: string): Promise<ExpenseCallerRow | null> {
+  return maybeOne(db, sql`
+    select e.id, e.client_id, e.role, e.full_name, c.expenses_enabled, c.expense_max_age_days,
+           c.expense_receipt_required_above, c.expense_approval_mode
+    from employees e join clients c on c.id = e.client_id
+    where e.id = ${employeeId} and e.status = 'active' and c.status = 'active'`)
+}
+
+// The same person whether or not the company has expenses switched on (for
+// opening old receipts and claims).
+export async function callerRowAnyState(db: Queryable, employeeId: string): Promise<{ id: string; client_id: string; role: string } | null> {
+  return maybeOne(db, sql`
+    select e.id, e.client_id, e.role from employees e
+    where e.id = ${employeeId} and e.status = 'active' and e.client_id is not null`)
+}
+
+// Is this person an approver anywhere in the client's expense chains (so
+// Expense review is theirs)? Any step assigned to them by name, any step for
+// finance when they are finance, or any claim waiting on them.
+export async function isExpenseApprover(db: Queryable, clientId: string, employeeId: string): Promise<boolean> {
+  const row = await maybeOne(db, sql`
+    select 1 from approvals where client_id = ${clientId} and approver_id = ${employeeId} and claim_id is not null
+    union all
+    select 1 from approval_tier_approvers t
+      join employees me on me.id = ${employeeId}
+     where t.client_id = ${clientId}
+       and t.template_id in (
+         select template_id from client_default_approval_templates where client_id = ${clientId} and category = 'expense'
+         union select template_id from band_approval_templates where client_id = ${clientId} and category = 'expense'
+         union select template_id from employee_approval_templates where category = 'expense'
+           and employee_id in (select id from employees where client_id = ${clientId}))
+       and (t.approver_user_id = ${employeeId}
+            or (t.approver_type = 'finance_role' and me.role = 'finance')
+            or (t.approver_type = 'admin' and me.role = 'admin'))
+    limit 1`)
+  return !!row
+}
+
+// The employee's own live trips, for the type-to-search trip picker.
+export async function tripsForPicker(db: Queryable, clientId: string, employeeId: string): Promise<{ id: string; name: string; status: string; created_at: string }[]> {
+  return many(db, sql`
+    select id, name, status, created_at from trips
+    where client_id = ${clientId} and created_by = ${employeeId} and status <> 'deleted'
+    order by updated_at desc limit 100`)
+}
+
+export async function ownTrip(db: Queryable, clientId: string, employeeId: string, tripId: string): Promise<boolean> {
+  return !!(await maybeOne(db, sql`
+    select 1 from trips where id = ${tripId} and client_id = ${clientId} and created_by = ${employeeId} and status <> 'deleted'`))
 }
 
 // The company's expense switches (Corporate settings).
