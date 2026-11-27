@@ -332,15 +332,28 @@ export interface LineDecision { itemId: string; approve: boolean; reason: string
 // approved total. A claim with every line rejected is rejected; some, partly
 // approved. Null when the claim is not waiting for a decision.
 export async function decide(db: Queryable, clientId: string, claimId: string, lines: LineDecision[]): Promise<ExpenseClaim | null> {
+  if (!(await setLineDecisions(db, clientId, claimId, lines))) return null
+  return settle(db, clientId, claimId)
+}
+
+// Records line decisions on a claim still waiting (a later step of a chain
+// may change an earlier step's line decision). False when it is not waiting.
+export async function setLineDecisions(db: Queryable, clientId: string, claimId: string, lines: LineDecision[]): Promise<boolean> {
   const open = await maybeOne(db, sql`
     select id from expense_claims where id = ${claimId} and client_id = ${clientId} and status = 'submitted' for update`)
-  if (!open) return null
+  if (!open) return false
   for (const l of lines) {
     await exec(db, sql`
       update expense_items set line_status = ${l.approve ? 'approved' : 'rejected'},
         reject_reason = ${l.approve ? null : l.reason}, updated_at = now()
       where id = ${l.itemId} and claim_id = ${claimId} and client_id = ${clientId}`)
   }
+  return true
+}
+
+// The chain is done: the claim's status and approved total follow its lines.
+// Null when a line is still undecided.
+export async function settle(db: Queryable, clientId: string, claimId: string): Promise<ExpenseClaim | null> {
   const t = await one<{ approved: number; rejected: number; pending: number; total: number }>(db, sql`
     select count(*) filter (where line_status = 'approved')::int as approved,
            count(*) filter (where line_status = 'rejected')::int as rejected,
@@ -353,6 +366,74 @@ export async function decide(db: Queryable, clientId: string, claimId: string, l
     update expense_claims set status = ${status}, total_approved = ${t.total}, decided_at = now(), updated_at = now()
     where id = ${claimId}`)
   return claim(db, clientId, claimId)
+}
+
+// ── Expense review ───────────────────────────────────────────────────────────
+export type ReviewRow = ExpenseClaim & {
+  employee_name: string
+  employee_email: string | null
+  department: string | null
+  band_code: string | null
+  lines: number
+  flagged_lines: number
+}
+
+const REVIEW_COLS = sql`
+  ${CLAIM}, e.full_name as employee_name, e.email as employee_email, e.department, e.band_code,
+  (select count(*)::int from expense_items i where i.claim_id = c.id) as lines,
+  (select count(*)::int from expense_items i where i.claim_id = c.id
+     and (coalesce(i.policy_flags->>'verdict', 'green') <> 'green' or coalesce(i.risk->>'level', 'ok') <> 'ok')) as flagged_lines`
+
+// Waiting on this person: a pending step of theirs, or (for finance) a claim
+// whose company turned approval on but assigned no chain, so it would
+// otherwise sit unseen.
+export async function toApprove(db: Queryable, clientId: string, me: { id: string; role: string }): Promise<ReviewRow[]> {
+  return many(db, sql`
+    select ${REVIEW_COLS}
+    from expense_claims c join employees e on e.id = c.employee_id
+    where c.client_id = ${clientId} and c.status = 'submitted'
+      and (exists (select 1 from approvals a where a.claim_id = c.id and a.approver_id = ${me.id} and a.status = 'pending')
+           or (${me.role === 'finance'} and not exists (select 1 from approvals a where a.claim_id = c.id and a.status in ('pending', 'approved'))))
+    order by c.submitted_at
+    limit 500`)
+}
+
+// Decided claims: all of the company's for finance and admins; for anyone
+// else, the ones they decided a step of.
+export async function history(db: Queryable, clientId: string, me: { id: string; role: string }): Promise<ReviewRow[]> {
+  const everyone = me.role === 'finance' || me.role === 'admin'
+  return many(db, sql`
+    select ${REVIEW_COLS}
+    from expense_claims c join employees e on e.id = c.employee_id
+    where c.client_id = ${clientId} and c.status in ('approved', 'partly_approved', 'rejected', 'reimbursed')
+      ${everyone ? empty : sql`and exists (select 1 from approvals a where a.claim_id = c.id and a.approver_id = ${me.id})`}
+    order by coalesce(c.decided_at, c.submitted_at) desc
+    limit 300`)
+}
+
+export async function reviewClaim(db: Queryable, clientId: string, claimId: string): Promise<ReviewRow | null> {
+  return maybeOne(db, sql`
+    select ${REVIEW_COLS} from expense_claims c join employees e on e.id = c.employee_id
+    where c.id = ${claimId} and c.client_id = ${clientId}`)
+}
+
+export async function claimSteps(db: Queryable, claimId: string): Promise<{ id: string; tier: number; status: string; approver_id: string; approver_name: string | null; decision_note: string | null; actioned_at: string | null }[]> {
+  return many(db, sql`
+    select a.id, a.tier, a.status, a.approver_id, e.full_name as approver_name, a.decision_note, a.actioned_at
+    from approvals a left join employees e on e.id = a.approver_id
+    where a.claim_id = ${claimId} order by a.tier, a.created_at`)
+}
+
+// This person's waiting step on the claim, if any.
+export async function myPendingStep(db: Queryable, claimId: string, approverId: string): Promise<{ id: string; tier: number; chain_template_id: string | null; verdict: string | null; reason: string | null } | null> {
+  return maybeOne(db, sql`
+    select id, tier, chain_template_id, verdict, reason from approvals
+    where claim_id = ${claimId} and approver_id = ${approverId} and status = 'pending'
+    order by tier limit 1`)
+}
+
+export async function hasLiveSteps(db: Queryable, claimId: string): Promise<boolean> {
+  return !!(await maybeOne(db, sql`select 1 from approvals where claim_id = ${claimId} and status in ('pending', 'approved') limit 1`))
 }
 
 // ── Reimbursement ────────────────────────────────────────────────────────────

@@ -78,6 +78,9 @@ export const PATCH = route(async (
     return Response.json({ error: `The note can be at most ${MAX_NOTE} characters.` }, { status: 400 })
   }
 
+  if (approval.claim_id) {
+    return Response.json({ error: 'Expense claims are decided in Expense review, line by line.' }, { status: 409 })
+  }
   if (approval.trip_id) return decideTrip(approval, approval.trip_id, decision, note ?? null, user.id)
 
   const booking = approval.booking_id ? await bookings.approvalTarget(db, approval.booking_id) : null
