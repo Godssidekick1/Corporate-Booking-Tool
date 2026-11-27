@@ -11,6 +11,7 @@ import { POST as reimburse } from '@/app/api/expense-review/reimburse/route'
 import { GET as exportCsv } from '@/app/api/expense-review/export/route'
 import { PATCH as decideApproval } from '@/app/api/approvals/[approvalId]/route'
 import * as approvals from '@/app/lib/repositories/approvals'
+import { GET as corporateReport } from '@/app/api/reports/[report]/route'
 import { call } from '../harness/call'
 import { actors, type Actors } from '../harness/actors'
 import { resetDatabase } from '../harness/db'
@@ -54,8 +55,10 @@ d('expense review', () => {
     await exec(db, sql`insert into approval_tier_approvers (client_id, template_id, tier, approver_type) values (${me.client_id}, ${tpl.id}, 1, 'finance_role')`)
 
     itemIds = []
-    for (const [merchant, amount] of [['Corner Cafe', 366], ['Blue Dart', 418]] as const) {
-      const r = await call(addExpense, { as: me, method: 'POST', url: '/api/expenses', body: { categoryCode: 'meals', expenseDate: '2026-11-20', amount, merchant } })
+    // The café bill is a GST invoice (synthetic GSTIN): it should reach the GST input tax credit report.
+    const gst = { vendorGstin: '29AAACX1234A1ZT', invoiceNo: 'CC/1182', taxableValue: 348.57, cgst: 8.71, sgst: 8.72 }
+    for (const [merchant, amount, extra] of [['Corner Cafe', 366, gst], ['Blue Dart', 418, {}]] as const) {
+      const r = await call(addExpense, { as: me, method: 'POST', url: '/api/expenses', body: { categoryCode: 'meals', expenseDate: '2026-11-20', amount, merchant, ...extra } })
       itemIds.push((r.json as { item: { id: string } }).item.id)
     }
     const res = await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds, title: 'Week 47', declared: true } })
@@ -127,5 +130,25 @@ d('expense review', () => {
     expect(await call(reimburse, { as: finance, method: 'POST', url: '/api/expense-review/reimburse', body })).toMatchObject({ json: { marked: 0, skipped: 1 } })
     const audit = await many<{ action: string }>(db, sql`select action from audit_log where entity_type = 'expense_claim' order by created_at`)
     expect(audit.map(r => r.action)).toEqual(expect.arrayContaining(['expense_claim.submitted', 'expense_claim.decided', 'expense_claim.reimbursed']))
+  })
+})
+
+d('expense reports', () => {
+  it('count what finance approved and paid back, and list GST invoices for input tax credit', async () => {
+    const a = await actors()
+    const clientId = a.employee!.client_id!
+    const finance = await one<{ id: string }>(db, sql`select id from employees where client_id = ${clientId} and role = 'finance' order by created_at limit 1`)
+    const range = 'from=2026-11-01&to=2026-11-30'
+    const exp = await call(corporateReport, { as: finance, url: `/api/reports/expenses?${range}`, params: { report: 'expenses' } })
+    expect(exp.status).toBe(200)
+    const report = (exp.json as { report: { headline: { label: string; value: unknown }[] } }).report
+    const tile = (label: string) => report.headline.find(t => t.label === label)?.value
+    expect(tile('Approved')).toBe(366)
+    expect(tile('Rejected')).toBe(418)
+    expect(tile('Paid back')).toBe(366)
+
+    const gst = await call(corporateReport, { as: finance, url: `/api/reports/gst?${range}`, params: { report: 'gst' } })
+    const rows = (gst.json as { report: { tables: { rows: Record<string, unknown>[] }[] } }).report.tables[0].rows
+    expect(rows).toEqual([expect.objectContaining({ gstin: '29AAACX1234A1ZT', invoice: 'CC/1182', taxable: 348.57, cgst: 8.71, sgst: 8.72 })])
   })
 })

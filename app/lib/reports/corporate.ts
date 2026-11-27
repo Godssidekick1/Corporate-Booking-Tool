@@ -6,6 +6,7 @@ import { POLICY_REASONS } from '@/app/lib/book/policyReasons'
 import { tripStatus, signOffStatus, money } from '@/app/lib/trips/status'
 import type { Report, ReportFilters, ReportTable } from './types'
 import { pct, round2, series, stacked, num, col, sentence, plural } from './shape'
+import { EXPENSE_CATEGORIES } from '@/app/lib/expenses/categories'
 
 // ── The company's reports ────────────────────────────────────────────────────
 // For a company's admins and finance. Sell side only: every amount is what
@@ -243,5 +244,71 @@ export async function patterns(db: Queryable, scope: Scope, f: ReportFilters): P
       ranked('airlines', 'Top airlines', 'Airline', r.airlines),
       ranked('travellers', 'Top travellers', 'Traveller', r.travellers),
     ],
+  }
+}
+
+// ── Expenses ─────────────────────────────────────────────────────────────────
+const CATEGORY_NAME: Record<string, string> = Object.fromEntries(EXPENSE_CATEGORIES.map(c => [c.code, c.name]))
+
+function expenseTable(key: string, title: string, label: string, rows: reports.ExpenseGroup[], total: number, name = (s: string) => s): ReportTable {
+  return {
+    key, title,
+    columns: [col('name', label, 'text'), col('lines', 'Expenses', 'count'), col('approved', 'Approved', 'money'), col('share', 'Share', 'percent')],
+    rows: rows.map(r => ({ name: name(r.name), lines: r.lines, approved: round2(r.approved), share: pct(r.approved, total) })),
+  }
+}
+
+export async function expenses(db: Queryable, scope: Scope, f: ReportFilters): Promise<Report> {
+  if (scope.side !== 'client') throw new Error('expenses is a company report')
+  const r = await reports.expenses(db, scope.clientId, f)
+  const t = r.totals
+  return {
+    key: 'expenses', title: 'Expenses',
+    description: 'Expenses employees claimed, by the date on the bill: what finance approved, what is waiting, and what has been paid back.',
+    headline: [
+      { label: 'Approved', value: round2(t.approved), kind: 'money', hint: plural(t.approved_lines, 'expense', 'expenses') },
+      { label: 'Rejected', value: round2(t.rejected), kind: 'money', hint: t.claimed ? `${pct(t.rejected, t.claimed) ?? 0}% of what was claimed` : 'Nothing claimed in this period' },
+      { label: 'Approved, not yet paid back', value: round2(t.unpaid), kind: 'money' },
+      { label: 'Paid back', value: round2(t.reimbursed), kind: 'money' },
+      { label: 'Claims waiting now', value: t.waiting_claims, kind: 'count',
+        hint: t.waiting_claims ? `${money(t.waiting_amount)}; oldest ${plural(t.oldest_waiting_days ?? 0, 'day', 'days')}` : 'None' },
+      { label: 'Flagged expenses', value: t.flagged_lines, kind: 'count', hint: 'Over a limit, no receipt, a possible duplicate or an unclear photo' },
+    ],
+    chart: { title: 'Approved by month', kind: 'series', valueKind: 'money', points: series(r.months, m => num(m.approved)) },
+    tables: [
+      expenseTable('categories', 'By category', 'Category', r.categories, t.approved, c => CATEGORY_NAME[c] ?? c.replace(/^own_/, '').replace(/_/g, ' ')),
+      expenseTable('departments', 'By department', 'Department', r.departments, t.approved),
+      expenseTable('employees', 'By employee (top 50)', 'Employee', r.employees, t.approved),
+    ],
+  }
+}
+
+// ── GST input tax credit ─────────────────────────────────────────────────────
+export async function gst(db: Queryable, scope: Scope, f: ReportFilters): Promise<Report> {
+  if (scope.side !== 'client') throw new Error('gst is a company report')
+  const rows = await reports.gstInputCredit(db, scope.clientId, f)
+  const sum = (k: 'taxable_value' | 'cgst' | 'sgst' | 'igst' | 'cess') => round2(rows.reduce((a, r) => a + (r[k] ?? 0), 0))
+  const tax = round2(sum('cgst') + sum('sgst') + sum('igst') + sum('cess'))
+  return {
+    key: 'gst', title: 'GST input tax credit',
+    description: 'Approved expenses with a vendor GSTIN, to match against GSTR-2B before claiming input tax credit. Only bills in your company’s name qualify; check each against the portal.',
+    headline: [
+      { label: 'Invoices', value: rows.length, kind: 'count' },
+      { label: 'Taxable value', value: sum('taxable_value'), kind: 'money' },
+      { label: 'GST on them', value: tax, kind: 'money', hint: `CGST ${money(sum('cgst'))} · SGST ${money(sum('sgst'))} · IGST ${money(sum('igst'))}` },
+    ],
+    chart: null,
+    tables: [{
+      key: 'invoices', title: 'Invoices',
+      columns: [col('date', 'Bill date', 'date'), col('gstin', 'Vendor GSTIN', 'text'), col('invoice', 'Invoice no.', 'text'),
+        col('merchant', 'Vendor', 'text'), col('taxable', 'Taxable value', 'money'), col('cgst', 'CGST', 'money'),
+        col('sgst', 'SGST', 'money'), col('igst', 'IGST', 'money'), col('cess', 'Cess', 'money'), col('amount', 'Invoice total', 'money'),
+        col('claim', 'Claim no.', 'text'), col('employee', 'Employee', 'text')],
+      rows: rows.map(r => ({
+        date: r.expense_date, gstin: r.vendor_gstin, invoice: r.invoice_no, merchant: r.merchant, taxable: r.taxable_value,
+        cgst: r.cgst, sgst: r.sgst, igst: r.igst, cess: r.cess, amount: round2(r.amount), claim: r.claim_no, employee: r.employee,
+      })),
+      note: rows.length >= reports.GST_ROWS ? `The first ${reports.GST_ROWS.toLocaleString('en-IN')} invoices; narrow the dates for the rest.` : undefined,
+    }],
   }
 }
