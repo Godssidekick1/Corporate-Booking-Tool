@@ -41,6 +41,9 @@ const ALLOWED_TRIP_APPROVAL_MODES = ['not_required', 'on_submit'] as const
 const ALLOWED_OUT_OF_POLICY = ['approve', 'block_red'] as const
 const ALLOWED_DUPLICATE_CHECKS = ['off', 'warn', 'block'] as const
 const ALLOWED_WITHIN_POLICY = ['auto', 'required'] as const
+// Expense claims: every claim to the chain, only claims with a policy flag or
+// a duplicate/authenticity warning, or none (approved on submit).
+const ALLOWED_EXPENSE_APPROVAL_MODES = ['every_claim', 'flagged_only', 'not_required'] as const
 
 // ── The Corporate Settings surface ───────────────────────────────────────────
 // GET and PATCH return the same record (clients.ClientSettings, one column list
@@ -123,6 +126,12 @@ type UpdateClientBody = {
   tmc_cancellation_fee?: number
   tmc_cancellation_fee_unit?: string
   gst_rate?: number
+  // Expenses (app/lib/expenses): on or off, how old an expense may be, the
+  // receipt limit, and who must approve claims.
+  expenses_enabled?: boolean
+  expense_max_age_days?: number
+  expense_receipt_required_above?: number
+  expense_approval_mode?: string
 } & Partial<Record<typeof TEXT_FIELDS[number], string | null>>
   & Partial<Record<typeof BOOLEAN_FIELDS[number], boolean>>
 
@@ -328,6 +337,33 @@ export const PATCH = route(async (req: NextRequest, { params }: Ctx) => {
       return Response.json({ error: 'The GST rate must be a percentage from 0 to 100.' }, { status: 400 })
     }
     update.gst_rate = v
+  }
+
+  // ── Expenses ─────────────────────────────────────────────────────────────
+  if (body.expenses_enabled !== undefined) {
+    if (typeof body.expenses_enabled !== 'boolean') return Response.json({ error: 'expenses_enabled must be true or false' }, { status: 400 })
+    update.expenses_enabled = body.expenses_enabled
+  }
+  if (body.expense_max_age_days !== undefined) {
+    const v = body.expense_max_age_days
+    if (!(Number.isInteger(v) && v >= 1 && v <= 365)) {
+      return Response.json({ error: 'The oldest expense that can be claimed must be a whole number of days from 1 to 365.' }, { status: 400 })
+    }
+    update.expense_max_age_days = v
+  }
+  if (body.expense_receipt_required_above !== undefined) {
+    const v = body.expense_receipt_required_above
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1_000_000) {
+      return Response.json({ error: 'The receipt limit must be an amount from 0 to 10,00,000 (0 means every expense needs a receipt).' }, { status: 400 })
+    }
+    update.expense_receipt_required_above = Math.round(v * 100) / 100
+  }
+  if (body.expense_approval_mode !== undefined) {
+    const value = body.expense_approval_mode
+    if (!ALLOWED_EXPENSE_APPROVAL_MODES.includes(value as typeof ALLOWED_EXPENSE_APPROVAL_MODES[number])) {
+      return Response.json({ error: `Invalid expense_approval_mode: ${value}` }, { status: 400 })
+    }
+    update.expense_approval_mode = value
   }
 
   if (body.size !== undefined) {

@@ -288,13 +288,13 @@ export async function clearDefault(db: Queryable, clientId: string, category: st
 
 // ═══ Approval rows ══════════════════════════════════════════════════════════
 
-// What an approval row approves: one booking (air approval, at booking time)
-// or one trip (the trip's sign-off, once it is ready). Exactly one -- the
+// What an approval row approves: one booking (air approval, at booking time),
+// one trip (the trip's sign-off, once it is ready) or one expense claim. Exactly one -- the
 // table's approvals_one_subject_check.
-export type Subject = { booking: string } | { trip: string }
+export type Subject = { booking: string } | { trip: string } | { claim: string }
 
 const subjectIs = (s: Subject): Sql =>
-  'booking' in s ? sql`booking_id = ${s.booking}` : sql`trip_id = ${s.trip}`
+  'booking' in s ? sql`booking_id = ${s.booking}` : 'trip' in s ? sql`trip_id = ${s.trip}` : sql`claim_id = ${s.claim}`
 
 export interface NewApproval {
   client_id: string
@@ -318,9 +318,9 @@ export async function raise(
 ): Promise<Pick<Row<'approvals'>, 'id' | 'approver_id'>[]> {
   if (rows.length === 0) return []
   return many(db, sql`
-    insert into approvals (client_id, booking_id, trip_id, approver_id, tier, status, reason, chain_template_id, verdict, actioned_at, escalates_at)
+    insert into approvals (client_id, booking_id, trip_id, claim_id, approver_id, tier, status, reason, chain_template_id, verdict, actioned_at, escalates_at)
     values ${join(rows.map(r => sql`(
-      ${r.client_id}, ${'booking' in r.subject ? r.subject.booking : null}, ${'trip' in r.subject ? r.subject.trip : null}, ${r.approver_id}, ${r.tier}, ${r.status}, ${r.reason},
+      ${r.client_id}, ${'booking' in r.subject ? r.subject.booking : null}, ${'trip' in r.subject ? r.subject.trip : null}, ${'claim' in r.subject ? r.subject.claim : null}, ${r.approver_id}, ${r.tier}, ${r.status}, ${r.reason},
       ${r.chain_template_id}, ${r.verdict}, ${r.actioned ? sql`now()` : sql`null`},
       ${r.status === 'pending' && r.escalate_after_hours ? sql`now() + make_interval(hours => ${r.escalate_after_hours}::int)` : sql`null`})`))}
     returning id, approver_id`)
@@ -331,11 +331,11 @@ export async function raise(
 // passes to the approver's own manager, once.
 
 export type DueEscalation = Pick<Row<'approvals'>,
-  'id' | 'client_id' | 'booking_id' | 'trip_id' | 'approver_id' | 'tier' | 'reason' | 'verdict' | 'chain_template_id'>
+  'id' | 'client_id' | 'booking_id' | 'trip_id' | 'claim_id' | 'approver_id' | 'tier' | 'reason' | 'verdict' | 'chain_template_id'>
 
 export async function dueForEscalation(db: Queryable, now: Date): Promise<DueEscalation[]> {
   return many<DueEscalation>(db, sql`
-    select id, client_id, booking_id, trip_id, approver_id, tier, reason, verdict, chain_template_id
+    select id, client_id, booking_id, trip_id, claim_id, approver_id, tier, reason, verdict, chain_template_id
     from approvals where status = 'pending' and escalates_at <= ${now.toISOString()}
     order by escalates_at, id limit 500`)
 }
@@ -356,7 +356,8 @@ export async function escalationTarget(db: Queryable, row: DueEscalation): Promi
     where a.id = ${row.approver_id} and m.id <> a.id and m.status = 'active' and m.client_id = ${row.client_id}
       and m.id is distinct from coalesce(
         (select employee_id from bookings where id = ${row.booking_id}),
-        (select created_by from trips where id = ${row.trip_id}))`)
+        (select created_by from trips where id = ${row.trip_id}),
+        (select employee_id from expense_claims where id = ${row.claim_id}))`)
   return found?.id ?? null
 }
 
@@ -364,8 +365,8 @@ export async function escalationTarget(db: Queryable, row: DueEscalation): Promi
 export async function escalate(db: Queryable, row: DueEscalation, managerId: string): Promise<string> {
   await exec(db, sql`update approvals set status = 'escalated', actioned_at = now() where id = ${row.id}`)
   return (await one<{ id: string }>(db, sql`
-    insert into approvals (client_id, booking_id, trip_id, approver_id, tier, status, reason, chain_template_id, verdict, escalated_from)
-    values (${row.client_id}, ${row.booking_id}, ${row.trip_id}, ${managerId}, ${row.tier}, 'pending', ${row.reason},
+    insert into approvals (client_id, booking_id, trip_id, claim_id, approver_id, tier, status, reason, chain_template_id, verdict, escalated_from)
+    values (${row.client_id}, ${row.booking_id}, ${row.trip_id}, ${row.claim_id}, ${managerId}, ${row.tier}, 'pending', ${row.reason},
             ${row.chain_template_id}, ${row.verdict}, ${row.id})
     returning id`)).id
 }

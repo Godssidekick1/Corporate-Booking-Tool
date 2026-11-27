@@ -3,7 +3,7 @@
 // Written by scripts/generate-db-types.mjs from the live database schema.
 // Re-run after any schema change:  node scripts/generate-db-types.mjs
 //
-// 60 tables, 0 view(s), 654 columns.
+// 65 tables, 0 view(s), 739 columns.
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
 
@@ -84,6 +84,7 @@ export interface Tables {
     tmc_id: string | null
     trip_id: string | null
     escalated_from: string | null
+    claim_id: string | null
   }
   audit_log: {
     id: string
@@ -237,6 +238,17 @@ export interface Tables {
     assigned_by: string | null
     tmc_id: string | null
   }
+  client_expense_categories: {
+    id: string
+    client_id: string
+    tmc_id: string | null
+    code: string
+    name: string | null
+    gl_code: string | null
+    active: boolean
+    created_at: string
+    updated_at: string
+  }
   client_groups: {
     id: string
     tmc_id: string
@@ -360,6 +372,10 @@ export interface Tables {
     tmc_cancellation_fee: number
     tmc_cancellation_fee_unit: string
     gst_rate: number
+    expenses_enabled: boolean
+    expense_max_age_days: number
+    expense_receipt_required_above: number
+    expense_approval_mode: string
   }
   commercial_coverage: {
     tmc_id: string
@@ -541,6 +557,85 @@ export interface Tables {
     designation: string | null
     branch_id: string | null
     tenant_tmc_id: string | null
+  }
+  expense_claim_counters: {
+    client_id: string
+    tmc_id: string | null
+    financial_year: string
+    last_no: number
+  }
+  expense_claims: {
+    id: string
+    client_id: string
+    tmc_id: string | null
+    employee_id: string
+    claim_no: string
+    title: string
+    purpose: string | null
+    trip_id: string | null
+    status: string
+    total_claimed: number
+    total_approved: number | null
+    policy_verdict: string | null
+    declared_at: string
+    submitted_at: string
+    decided_at: string | null
+    reimbursed_at: string | null
+    reimbursed_by: string | null
+    reimbursement_ref: string | null
+    reimbursement_mode: string | null
+    created_at: string
+    updated_at: string
+  }
+  expense_items: {
+    id: string
+    client_id: string
+    tmc_id: string | null
+    employee_id: string
+    claim_id: string | null
+    receipt_id: string | null
+    category_code: string
+    merchant: string | null
+    expense_date: string
+    amount: number
+    original_currency: string | null
+    original_amount: number | null
+    description: string | null
+    payment_mode: string
+    trip_id: string | null
+    cost_centre_id: string | null
+    billable: boolean
+    vendor_gstin: string | null
+    invoice_no: string | null
+    invoice_no_norm: string | null
+    taxable_value: number | null
+    cgst: number | null
+    sgst: number | null
+    igst: number | null
+    cess: number | null
+    no_receipt_reason: string | null
+    read: Json | null
+    policy_flags: Json | null
+    risk: Json | null
+    line_status: string
+    reject_reason: string | null
+    created_at: string
+    updated_at: string
+  }
+  expense_receipts: {
+    id: string
+    client_id: string
+    tmc_id: string | null
+    employee_id: string
+    filename: string
+    content_type: string
+    size: number
+    sha256: string
+    phash: string | null
+    bytes: Buffer
+    evidence: Json | null
+    quality: Json | null
+    uploaded_at: string
   }
   fop_assignments: {
     id: string

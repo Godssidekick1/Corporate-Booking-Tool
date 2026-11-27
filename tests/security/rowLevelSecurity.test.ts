@@ -26,7 +26,9 @@ const BY_TMC = ['branches', 'buckets', 'client_groups', 'commercial_rules', 'cov
   'deal_code_categories', 'fop_gds_entries', 'fop_payment_types', 'forms_of_payment', 'policy_groups']
 const BY_CLIENT = ['approval_tier_approvers', 'approvals', 'band_approval_templates', 'bands', 'bookings',
   'bucket_clients', 'client_default_approval_templates', 'client_gst_registrations', 'client_mandatory_info',
-  'client_policy_groups', 'cost_centres', 'employee_client_access', 'price_quotes', 'trip_expenses', 'trips']
+  'client_policy_groups', 'cost_centres', 'employee_client_access', 'price_quotes', 'trip_expenses', 'trips',
+  'refunds', 'refund_attachments', 'client_expense_categories', 'expense_receipts', 'expense_claims', 'expense_items',
+  'expense_claim_counters']
 const BY_EITHER = ['approval_chain_templates', 'audit_log', 'commercial_coverage', 'commercial_rule_assignments',
   'deal_code_assignments', 'deal_code_coverage', 'employees', 'fop_assignments', 'policy_rules']
 

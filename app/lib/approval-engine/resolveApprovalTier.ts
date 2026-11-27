@@ -554,6 +554,36 @@ export async function startApprovalForTrip(
   return raiseApprovals(db, chain, entries, { subject: { trip: tripId }, clientId, employeeId, verdict, reason })
 }
 
+// ── startApprovalForClaim ─────────────────────────────────────────────────────
+// A submitted expense claim, routed by the chain assigned for category
+// 'expense' (employee > band > client default), set apart from flights and
+// hotels. The company's switch (Corporate settings › Approvals):
+//   every_claim   every claim goes to the chain
+//   flagged_only  only a claim with a policy flag or a duplicate/authenticity
+//                 warning; a clean one is approved on submit
+//   not_required  approved on submit
+// The verdict is the claim's worst line, so a step set to "Out of policy
+// only" fires only for claims holding an out-of-policy line.
+//
+// requiresApproval false means the caller approves the claim itself. Unlike a
+// booking, a company that turned claim approval ON but assigned no chain gets
+// requiresApproval true with no tier: the claim waits, visible to finance,
+// rather than being paid out unseen.
+export async function startApprovalForClaim(
+  db: Queryable,
+  params: { claimId: string; clientId: string; employeeId: string; verdict: Verdict; flagged: boolean; reason: string; mode: string }
+): Promise<TierOutcome> {
+  const { claimId, clientId, employeeId, verdict, flagged, reason, mode } = params
+  if (mode === 'not_required' || (mode === 'flagged_only' && !flagged)) return { requiresApproval: false }
+
+  const chain = await resolveChainForEmployee(db, employeeId, clientId, 'expense')
+  if (!chain || chain.tiers.length === 0) return { requiresApproval: true, awaitingOthers: true }
+
+  const eligible = stepsFor(chain.tiers, verdict)
+  const entries = chain.mode === 'parallel' ? eligible : [eligible[0]]
+  return raiseApprovals(db, chain, entries, { subject: { claim: claimId }, clientId, employeeId, verdict, reason })
+}
+
 // ── advanceApprovalChain ──────────────────────────────────────────────────────
 // Called after an approval is approved, to decide whether its subject (the
 // booking, or the trip) is done.
