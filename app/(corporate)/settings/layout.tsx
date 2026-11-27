@@ -16,6 +16,7 @@ const SECTIONS = [
   { label: 'Company',      href: '/settings/company' },
   { label: 'Users',        href: '/settings/users' },
   { label: 'Policy',       href: '/settings/policy' },
+  { label: 'Expenses',     href: '/settings/expenses' },
   { label: 'Integrations', href: '/settings/integrations' },
 ]
 

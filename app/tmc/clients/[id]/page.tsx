@@ -58,6 +58,14 @@ const TRIP_APPROVAL_MODES = [
   { value: 'on_submit', label: 'Required when the trip is submitted' },
 ]
 
+// Expense claims (app/lib/expenses): set apart from flights and hotels, with
+// their own chain ("Expense claims" in the approval chain screens).
+const EXPENSE_APPROVAL_MODES = [
+  { value: 'every_claim', label: 'Every claim' },
+  { value: 'flagged_only', label: 'Only claims with a flag' },
+  { value: 'not_required', label: 'Not required (approved on submit)' },
+]
+
 const TAB_IDS = ['identity', 'gst', 'contacts', 'controls', 'allocations', 'policy', 'refunds'] as const
 type TabId = typeof TAB_IDS[number]
 
@@ -546,6 +554,41 @@ export default function CorporateSettingsPage() {
               >
                 {TRIP_APPROVAL_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
+            </Field>
+            <Field label="Expense claims approval" hint="Who approves is the chain assigned for 'Expense claims', usually finance. A flag is a policy limit passed, a missing receipt, a possible duplicate or an unclear photo.">
+              <select
+                value={form.expense_approval_mode ?? 'every_claim'}
+                onChange={e => set('expense_approval_mode', e.target.value)}
+                style={s.input}
+              >
+                {EXPENSE_APPROVAL_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Expenses" hint="Employees add expenses with receipts and claim them; finance approves and pays them back. Limits per band are in each policy group's Expenses sections.">
+              <select
+                value={form.expenses_enabled ? 'on' : 'off'}
+                onChange={e => set('expenses_enabled', e.target.value === 'on')}
+                style={s.input}
+              >
+                <option value="off">Off</option>
+                <option value="on">On, for everyone at the company</option>
+              </select>
+            </Field>
+            <Field label="Receipt needed above (₹)" hint="Below this an expense can be claimed without a receipt. 0: every expense needs one. A policy group can set its own.">
+              <input
+                type="number" min={0} step={1}
+                value={form.expense_receipt_required_above ?? 500}
+                onChange={e => set('expense_receipt_required_above', e.target.value === '' ? 0 : Number(e.target.value))}
+                style={s.input}
+              />
+            </Field>
+            <Field label="Oldest expense that can be claimed (days)">
+              <input
+                type="number" min={1} max={365} step={1}
+                value={form.expense_max_age_days ?? 60}
+                onChange={e => set('expense_max_age_days', e.target.value === '' ? 60 : Math.round(Number(e.target.value)))}
+                style={s.input}
+              />
             </Field>
             <Field label="Within-policy bookings" hint="A fare within every cap and rule. Set here, this overrides every policy group linked to the company; left to the group, each band follows its own (approved automatically if the group says nothing). A fare needing approval, or out of policy, always goes for approval.">
               <select
