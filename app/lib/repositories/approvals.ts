@@ -455,11 +455,11 @@ export async function stepsForTrip(db: Queryable, tripId: string): Promise<TripS
 }
 
 export type ApprovalForDecision = Pick<Row<'approvals'>,
-  'id' | 'booking_id' | 'trip_id' | 'client_id' | 'approver_id' | 'tier' | 'status' | 'chain_template_id' | 'verdict' | 'reason'>
+  'id' | 'booking_id' | 'trip_id' | 'claim_id' | 'client_id' | 'approver_id' | 'tier' | 'status' | 'chain_template_id' | 'verdict' | 'reason'>
 
 export async function forDecision(db: Queryable, approvalId: string): Promise<ApprovalForDecision | null> {
   return maybeOne<ApprovalForDecision>(db, sql`
-    select id, booking_id, trip_id, client_id, approver_id, tier, status, chain_template_id, verdict, reason
+    select id, booking_id, trip_id, claim_id, client_id, approver_id, tier, status, chain_template_id, verdict, reason
     from approvals where id = ${approvalId}`)
 }
 
@@ -496,7 +496,8 @@ const QUEUE = sql`id, booking_id, trip_id, tier, status, reason, decision_note, 
 export async function pendingFor(
   db: Queryable, approverId: string, params: Pick<PageParams, 'from' | 'to'>
 ): Promise<{ rows: QueueRow[]; total: number }> {
-  const where = sql`approver_id = ${approverId} and status = 'pending'`
+  // Expense claims are decided in Expense review, not this queue.
+  const where = sql`approver_id = ${approverId} and status = 'pending' and claim_id is null`
   const [rows, count] = await Promise.all([
     many<QueueRow>(db, sql`select ${QUEUE} from approvals where ${where} order by created_at, id ${page(params)}`),
     one<{ n: number }>(db, sql`select count(*)::int as n from approvals where ${where}`),
@@ -511,13 +512,13 @@ export async function pendingCounts(
 ): Promise<{ pending: number; urgent: number }> {
   return one(db, sql`
     select count(*)::int as pending, count(*) filter (where created_at <= ${urgentBefore})::int as urgent
-    from approvals where approver_id = ${approverId} and status = 'pending'`)
+    from approvals where approver_id = ${approverId} and status = 'pending' and claim_id is null`)
 }
 
 export async function decidedSince(
   db: Queryable, approverId: string, since: string, params: Pick<PageParams, 'from' | 'to'>
 ): Promise<{ rows: QueueRow[]; total: number }> {
-  const where = sql`approver_id = ${approverId} and status in ('approved', 'rejected') and actioned_at >= ${since}`
+  const where = sql`approver_id = ${approverId} and status in ('approved', 'rejected') and actioned_at >= ${since} and claim_id is null`
   const [rows, count] = await Promise.all([
     many<QueueRow>(db, sql`select ${QUEUE} from approvals where ${where} order by actioned_at desc, id ${page(params)}`),
     one<{ n: number }>(db, sql`select count(*)::int as n from approvals where ${where}`),
