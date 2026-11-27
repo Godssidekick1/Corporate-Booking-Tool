@@ -42,7 +42,23 @@ interface Workspace {
   traveller: { id: string; name: string | null }
   arrangedByName: string | null
   bookings: (TripCardFlight & { booking_type: string })[]
+  // What the traveller added against this trip (app/lib/repositories/expenses.forTrip).
+  expenses: TripExpenseRow[]
   signOff: Step[]
+}
+
+interface TripExpenseRow {
+  id: string; merchant: string | null; category_code: string; expense_date: string; amount: number
+  line_status: string; claim_no: string | null; claim_status: string | null
+}
+
+// Where an expense stands, in a word.
+function expenseStatus(e: TripExpenseRow): string {
+  if (e.line_status === 'draft') return 'Not claimed yet'
+  if (e.line_status === 'rejected') return 'Rejected'
+  if (e.claim_status === 'reimbursed') return 'Paid back'
+  if (e.line_status === 'approved') return 'Approved'
+  return 'With finance'
 }
 
 interface Options { costCentres: { id: string; code: string; name: string }[]; currencies: string[] }
@@ -228,8 +244,36 @@ export default function TripWorkspace({ tripId, home, backHref, backLabel }: {
           : <ul style={s.flights}>{flights.map(f => <FlightRow key={f.id} flight={f} />)}</ul>}
       </section>
 
+      <section style={s.card}>
+        <div style={s.cardHead}>
+          <h2 style={s.cardTitle}>Expenses</h2>
+          {mine && live && <a href={`/expenses/new?trip=${tripId}`} style={{ ...s.primaryBtn, textDecoration: 'none' }}>+ Add expense</a>}
+        </div>
+        {(ws.expenses ?? []).length === 0
+          ? <p style={s.empty}>{mine ? 'No expenses added against this trip yet. Add taxis, meals and the like as you spend; claim them from Expenses.' : 'No expenses added against this trip.'}</p>
+          : (
+            <ul style={s.flights}>
+              {ws.expenses.map(e => (
+                <li key={e.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 0', borderBottom: '1px solid #F3F4F6', fontSize: 13 }}>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', fontWeight: 600, color: '#111827' }}>{e.merchant ?? 'Expense'}</span>
+                    <span style={{ display: 'block', fontSize: 12, color: '#6B7280' }}>{e.expense_date}{e.claim_no ? ` · ${e.claim_no}` : ''} · {expenseStatus(e)}</span>
+                  </span>
+                  <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', textDecoration: e.line_status === 'rejected' ? 'line-through' : 'none' }}>
+                    ₹{e.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                  </span>
+                </li>
+              ))}
+              <li style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0 0', fontSize: 13, fontWeight: 700 }}>
+                <span>Total, not counting rejected</span>
+                <span>₹{ws.expenses.filter(e => e.line_status !== 'rejected').reduce((a, e) => a + e.amount, 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
+              </li>
+            </ul>
+          )}
+      </section>
+
       <section style={s.cardMuted}>
-        <span style={s.mutedTitle}>🏨 Hotels · 🧾 Expenses</span>
+        <span style={s.mutedTitle}>Hotels</span>
         <span style={s.soon}>Coming soon</span>
       </section>
     </div>

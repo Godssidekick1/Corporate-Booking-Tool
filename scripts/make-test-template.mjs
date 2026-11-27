@@ -184,7 +184,6 @@ await db.query(`
 await db.query(`update platform_admins set email = 'admin.' || substr(md5(user_id::text), 1, 6) || '@example.test'`)
 await db.query(`update amadeus_session set session_id = 'test-session'`)
 await db.query(`update forms_of_payment set last4 = case when last4 is null then null else '1111' end`)
-await db.query(`update trip_expenses set receipt_url = null`)
 
 // Access tokens and airline references: a real share_token opens a real
 // ticket on the production public page; a real PNR plus a surname opens the

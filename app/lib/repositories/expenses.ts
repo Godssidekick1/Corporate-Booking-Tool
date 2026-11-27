@@ -556,6 +556,23 @@ export async function ownTrip(db: Queryable, clientId: string, employeeId: strin
     select 1 from trips where id = ${tripId} and client_id = ${clientId} and created_by = ${employeeId} and status <> 'deleted'`))
 }
 
+// A trip's expenses: what its traveller added against it, claimed or not,
+// with where each stands. For the trip page's Expenses card.
+export interface TripExpense {
+  id: string; merchant: string | null; category_code: string; expense_date: string; amount: number
+  line_status: string; claim_no: string | null; claim_status: string | null
+}
+
+export async function forTrip(db: Queryable, clientId: string, tripId: string, travellerId: string): Promise<TripExpense[]> {
+  return many(db, sql`
+    select i.id, i.merchant, i.category_code, to_char(i.expense_date, 'YYYY-MM-DD') as expense_date, i.amount::float8 as amount,
+           i.line_status, c.claim_no, c.status as claim_status
+    from expense_items i left join expense_claims c on c.id = i.claim_id
+    where i.client_id = ${clientId} and i.trip_id = ${tripId} and i.employee_id = ${travellerId}
+    order by i.expense_date, i.created_at
+    limit 200`)
+}
+
 // The company's expense switches (Corporate settings).
 export async function clientExpenseSettings(db: Queryable, clientId: string): Promise<Pick<Row<'clients'>,
   'expenses_enabled' | 'expense_max_age_days' | 'expense_receipt_required_above' | 'expense_approval_mode'> | null> {

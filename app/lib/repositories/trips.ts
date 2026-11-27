@@ -4,7 +4,7 @@ import type { PageParams } from '@/app/lib/pagination'
 import type { Row } from '@/app/lib/db/types.generated'
 
 // ── Trips ────────────────────────────────────────────────────────────────────
-// Owns: trips, trip_expenses.
+// Owns: trips. (A trip's expenses are expense_items.trip_id: repositories/expenses.)
 //
 // A trip is a named container a traveller groups one journey's bookings and
 // expenses under. Scoped to its creator: "my trips", not the client's.
@@ -268,12 +268,3 @@ export async function setStatus(
   return maybeOne(db, sql`update trips set status = ${status}, updated_at = now() where id = ${tripId} returning id, status`)
 }
 
-export type TripExpense = Pick<Row<'trip_expenses'>,
-  'id' | 'expense_type' | 'amount' | 'currency' | 'description' | 'expense_date' | 'created_at'>
-
-export async function expenses(db: Queryable, tripId: string): Promise<TripExpense[]> {
-  return many<TripExpense>(db, sql`
-    select id, expense_type, amount, currency, description, expense_date, created_at
-    from trip_expenses where trip_id = ${tripId}
-    order by created_at, id`)
-}

@@ -90,12 +90,16 @@ export default function AddExpensePage() {
   const [dragOver, setDragOver] = useState(false)
 
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('id')
+    const query = new URLSearchParams(window.location.search)
+    const id = query.get('id')
+    // Opened from a trip's Expenses card: that trip is chosen already.
+    const fromTrip = query.get('trip')
     fetch('/api/expenses')
       .then(async r => {
         const d = await r.json()
         if (!r.ok) throw new Error(d.error ?? 'Could not load expenses.')
         setData(d)
+        if (!id && fromTrip && (d.trips as { id: string }[]).some(t => t.id === fromTrip)) setForm(f => ({ ...f, tripId: fromTrip }))
         const item = id ? (d.drafts as ExpenseRow[]).find(i => i.id === id) ?? null : null
         if (id && !item) throw new Error('That expense was not found, or it is already in a claim.')
         if (item) {

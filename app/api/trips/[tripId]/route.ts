@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { travellerItinerary } from '@/app/lib/book/travellerView'
 import { db } from '@/app/lib/db'
 import * as trips from '@/app/lib/repositories/trips'
+import * as expenseRepo from '@/app/lib/repositories/expenses'
 import * as bookingsRepo from '@/app/lib/repositories/bookings'
 import * as approvals from '@/app/lib/repositories/approvals'
 import { route } from '@/app/lib/http/handler'
@@ -25,7 +26,7 @@ export const GET = route(async (req: NextRequest, { params }: Ctx) => {
 
   const [bookings, expenses, people, signOff] = await Promise.all([
     bookingsRepo.forTrip(db, tripId),
-    trips.expenses(db, tripId),
+    own.trip.client_id ? expenseRepo.forTrip(db, own.trip.client_id, tripId, own.trip.created_by) : Promise.resolve([]),
     trips.people(db, tripId),
     approvals.stepsForTrip(db, tripId),
   ])
@@ -122,7 +123,7 @@ export const PATCH = route(async (req: NextRequest, { params }: Ctx) => {
 // ── DELETE /api/trips/[tripId] ────────────────────────────────────────────
 // Soft-delete only — sets status: 'deleted' rather than removing the row.
 // A trip can have real bookings (PNRs, money already spent with an airline)
-// and trip_expenses attached via trip_id; hard-deleting would either orphan
+// and expense_items attached via trip_id; hard-deleting would either orphan
 // those children or cascade-delete real financial records. 'deleted' is
 // kept distinct from 'cancelled' (which means the travel itself was called
 // off) so a draft someone abandons and a booked trip that fell through stay

@@ -9,6 +9,7 @@ import { GET as receiptFile } from '@/app/api/expenses/receipts/[id]/route'
 import { POST as submitClaim } from '@/app/api/expenses/claims/route'
 import { GET as claimDetail } from '@/app/api/expenses/claims/[id]/route'
 import { POST as withdrawClaim } from '@/app/api/expenses/claims/[id]/withdraw/route'
+import { GET as tripGet } from '@/app/api/trips/[tripId]/route'
 import { call } from '../harness/call'
 import { actAs } from '../harness/session'
 import { actors, type Actors } from '../harness/actors'
@@ -121,6 +122,19 @@ d('expenses: employee', () => {
     expect(item.warnings).toEqual([expect.objectContaining({ code: 'incomplete_receipt', message: expect.stringMatching(/bottom.*blurred/) })])
     const stored = await one<{ risk: { level: string } }>(db, sql`select risk from expense_items where id = ${item.id}`)
     expect(stored.risk.level).toBe('warn')
+  })
+
+  it("shows an expense on its trip's page, and only the traveller's own trips can be picked", async () => {
+    const trip = await one<{ id: string }>(db, sql`
+      insert into trips (client_id, created_by, name, status) values (${me.client_id}, ${me.id}, 'Expense test trip', 'open') returning id`)
+    const theirTrip = await one<{ id: string }>(db, sql`
+      insert into trips (client_id, created_by, name, status) values (${me.client_id}, ${colleague.id}, 'Colleague trip', 'open') returning id`)
+    expect(await add(me, { ...base, tripId: theirTrip.id })).toMatchObject({ status: 422, json: { error: expect.stringMatching(/not one of yours/) } })
+    const res = await add(me, { ...base, expenseDate: '2026-11-17', amount: 180, merchant: 'Metro card', categoryCode: 'conveyance', tripId: trip.id })
+    expect(res.status).toBe(201)
+    const page = await call(tripGet, { as: me, url: `/api/trips/${trip.id}`, params: { tripId: trip.id } })
+    expect((page.json as { expenses: { merchant: string; amount: number; line_status: string }[] }).expenses)
+      .toEqual([expect.objectContaining({ merchant: 'Metro card', amount: 180, line_status: 'draft' })])
   })
 
   it('refuses a file that is not a JPG, PNG or PDF, by its bytes', async () => {
