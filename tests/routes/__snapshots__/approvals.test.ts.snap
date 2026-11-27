@@ -6,6 +6,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "8ffc743b-e74a-4b84-bf74-edf81bbfb6bf",
+        "expense": null,
         "hotel": "8ffc743b-e74a-4b84-bf74-edf81bbfb6bf",
         "misc": null,
         "trip": null,
@@ -17,6 +18,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "8ffc743b-e74a-4b84-bf74-edf81bbfb6bf",
+        "expense": null,
         "hotel": "8ffc743b-e74a-4b84-bf74-edf81bbfb6bf",
         "misc": "<band only template>",
         "trip": null,
@@ -28,6 +30,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "8ffc743b-e74a-4b84-bf74-edf81bbfb6bf",
+        "expense": null,
         "hotel": "8ffc743b-e74a-4b84-bf74-edf81bbfb6bf",
         "misc": null,
         "trip": null,
@@ -39,6 +42,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": null,
+        "expense": null,
         "hotel": null,
         "misc": null,
         "trip": null,
@@ -50,6 +54,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": null,
+        "expense": null,
         "hotel": null,
         "misc": null,
         "trip": null,
@@ -61,6 +66,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
   ],
   "defaults": {
     "air": null,
+    "expense": null,
     "hotel": null,
     "misc": null,
     "trip": null,
@@ -69,6 +75,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "2f5c3fb0-98cf-4c5d-baae-ce5b785330f9",
+        "expense": null,
         "hotel": "2f5c3fb0-98cf-4c5d-baae-ce5b785330f9",
         "misc": "<new misc chain>",
         "trip": null,
@@ -82,6 +89,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "0e2da349-3bc7-41b4-8b00-5fa08a779d7a",
+        "expense": null,
         "hotel": "0e2da349-3bc7-41b4-8b00-5fa08a779d7a",
         "misc": null,
         "trip": null,
@@ -95,6 +103,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "72f77ae6-06ee-4afb-94c3-d9fdd1d5ed49",
+        "expense": null,
         "hotel": "72f77ae6-06ee-4afb-94c3-d9fdd1d5ed49",
         "misc": null,
         "trip": null,
@@ -108,6 +117,7 @@ exports[`approvals > assignments: the whole ladder for a client 1`] = `
     {
       "assignments": {
         "air": "0e2da349-3bc7-41b4-8b00-5fa08a779d7a",
+        "expense": null,
         "hotel": "0e2da349-3bc7-41b4-8b00-5fa08a779d7a",
         "misc": null,
         "trip": null,

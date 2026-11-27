@@ -1,0 +1,383 @@
+import { sql, empty, many, maybeOne, one, exec, json, type Queryable } from '@/app/lib/db/sql'
+import type { Row } from '@/app/lib/db/types.generated'
+import { financialYear } from '@/app/lib/repositories/refunds'
+
+// ── Expenses ─────────────────────────────────────────────────────────────────
+// Owns: expense_receipts, expense_items, expense_claims, expense_claim_counters,
+// client_expense_categories.
+//
+// Who may touch what is decided by the routes (an employee: their own drafts
+// and claims; the expense chain's approvers: the claims they are asked to
+// decide; the client's finance and admins: reimbursement). Every query here
+// still filters by client, so a borrowed id from another tenant finds nothing.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ── Receipts ─────────────────────────────────────────────────────────────────
+export interface NewReceipt {
+  clientId: string
+  employeeId: string
+  filename: string
+  contentType: string
+  bytes: Buffer
+  sha256: string
+  phash: string | null
+  evidence: unknown
+  quality: unknown
+}
+
+export async function addReceipt(db: Queryable, r: NewReceipt): Promise<{ id: string }> {
+  return one(db, sql`
+    insert into expense_receipts (client_id, employee_id, filename, content_type, size, sha256, phash, bytes, evidence, quality)
+    values (${r.clientId}, ${r.employeeId}, ${r.filename}, ${r.contentType}, ${r.bytes.length}, ${r.sha256}, ${r.phash},
+            ${r.bytes}, ${json(r.evidence ?? null)}, ${json(r.quality ?? null)})
+    returning id`)
+}
+
+export type ReceiptMeta = Pick<Row<'expense_receipts'>, 'id' | 'client_id' | 'employee_id' | 'filename' | 'content_type' | 'size' | 'sha256' | 'phash' | 'evidence' | 'quality' | 'uploaded_at'>
+
+export async function receipt(db: Queryable, clientId: string, id: string): Promise<ReceiptMeta | null> {
+  return maybeOne(db, sql`
+    select id, client_id, employee_id, filename, content_type, size, sha256, phash, evidence, quality, uploaded_at
+    from expense_receipts where id = ${id} and client_id = ${clientId}`)
+}
+
+export async function receiptFile(db: Queryable, clientId: string, id: string): Promise<{ filename: string; content_type: string; bytes: Buffer; employee_id: string } | null> {
+  return maybeOne(db, sql`
+    select filename, content_type, bytes, employee_id from expense_receipts where id = ${id} and client_id = ${clientId}`)
+}
+
+// A receipt not attached to any expense yet, uploaded by this employee: the
+// only kind an expense may be given (no borrowing someone else's file).
+export async function ownFreeReceipt(db: Queryable, clientId: string, employeeId: string, id: string): Promise<boolean> {
+  const row = await maybeOne(db, sql`
+    select 1 from expense_receipts r
+    where r.id = ${id} and r.client_id = ${clientId} and r.employee_id = ${employeeId}
+      and not exists (select 1 from expense_items i where i.receipt_id = r.id)`)
+  return !!row
+}
+
+// ── Items ────────────────────────────────────────────────────────────────────
+export type ExpenseItem = Pick<Row<'expense_items'>,
+  | 'id' | 'client_id' | 'employee_id' | 'claim_id' | 'receipt_id' | 'category_code' | 'merchant' | 'expense_date'
+  | 'amount' | 'original_currency' | 'original_amount' | 'description' | 'payment_mode' | 'trip_id' | 'cost_centre_id'
+  | 'billable' | 'vendor_gstin' | 'invoice_no' | 'taxable_value' | 'cgst' | 'sgst' | 'igst' | 'cess'
+  | 'no_receipt_reason' | 'read' | 'policy_flags' | 'risk' | 'line_status' | 'reject_reason' | 'created_at' | 'updated_at'>
+
+const ITEM = sql`
+  i.id, i.client_id, i.employee_id, i.claim_id, i.receipt_id, i.category_code, i.merchant, i.expense_date,
+  i.amount, i.original_currency, i.original_amount, i.description, i.payment_mode, i.trip_id, i.cost_centre_id,
+  i.billable, i.vendor_gstin, i.invoice_no, i.taxable_value, i.cgst, i.sgst, i.igst, i.cess,
+  i.no_receipt_reason, i.read, i.policy_flags, i.risk, i.line_status, i.reject_reason, i.created_at, i.updated_at`
+
+export interface ItemInput {
+  receiptId: string | null
+  categoryCode: string
+  merchant: string | null
+  expenseDate: string
+  amount: number
+  originalCurrency: string | null
+  originalAmount: number | null
+  description: string | null
+  paymentMode: string
+  tripId: string | null
+  costCentreId: string | null
+  billable: boolean
+  vendorGstin: string | null
+  invoiceNo: string | null
+  invoiceNoNorm: string | null
+  taxableValue: number | null
+  cgst: number | null
+  sgst: number | null
+  igst: number | null
+  cess: number | null
+  noReceiptReason: string | null
+  read: unknown
+  policyFlags: unknown
+  risk: unknown
+}
+
+const itemValues = (i: ItemInput) => sql`
+  receipt_id = ${i.receiptId}, category_code = ${i.categoryCode}, merchant = ${i.merchant}, expense_date = ${i.expenseDate},
+  amount = ${i.amount}, original_currency = ${i.originalCurrency}, original_amount = ${i.originalAmount},
+  description = ${i.description}, payment_mode = ${i.paymentMode}, trip_id = ${i.tripId}, cost_centre_id = ${i.costCentreId},
+  billable = ${i.billable}, vendor_gstin = ${i.vendorGstin}, invoice_no = ${i.invoiceNo}, invoice_no_norm = ${i.invoiceNoNorm},
+  taxable_value = ${i.taxableValue}, cgst = ${i.cgst}, sgst = ${i.sgst}, igst = ${i.igst}, cess = ${i.cess},
+  no_receipt_reason = ${i.noReceiptReason}, read = ${json(i.read ?? null)}, policy_flags = ${json(i.policyFlags ?? null)},
+  risk = ${json(i.risk ?? null)}`
+
+export async function createItem(db: Queryable, clientId: string, employeeId: string, i: ItemInput): Promise<ExpenseItem> {
+  const { id } = await one<{ id: string }>(db, sql`
+    insert into expense_items (client_id, employee_id, category_code, expense_date, amount)
+    values (${clientId}, ${employeeId}, ${i.categoryCode}, ${i.expenseDate}, ${i.amount})
+    returning id`)
+  await exec(db, sql`update expense_items set ${itemValues(i)} where id = ${id}`)
+  return (await item(db, clientId, id)) as ExpenseItem
+}
+
+// Only a draft (not yet in a claim) of its own employee can change.
+export async function updateDraft(db: Queryable, clientId: string, employeeId: string, id: string, i: ItemInput): Promise<ExpenseItem | null> {
+  const n = await exec(db, sql`
+    update expense_items set ${itemValues(i)}, updated_at = now()
+    where id = ${id} and client_id = ${clientId} and employee_id = ${employeeId} and line_status = 'draft'`)
+  return n === 1 ? item(db, clientId, id) : null
+}
+
+export async function deleteDraft(db: Queryable, clientId: string, employeeId: string, id: string): Promise<boolean> {
+  const row = await maybeOne<{ receipt_id: string | null }>(db, sql`
+    delete from expense_items where id = ${id} and client_id = ${clientId} and employee_id = ${employeeId} and line_status = 'draft'
+    returning receipt_id`)
+  if (!row) return false
+  // Its receipt goes with it: nobody else can attach it.
+  if (row.receipt_id) await exec(db, sql`delete from expense_receipts where id = ${row.receipt_id} and client_id = ${clientId}`)
+  return true
+}
+
+export async function item(db: Queryable, clientId: string, id: string): Promise<ExpenseItem | null> {
+  return maybeOne(db, sql`select ${ITEM} from expense_items i where i.id = ${id} and i.client_id = ${clientId}`)
+}
+
+export async function drafts(db: Queryable, clientId: string, employeeId: string): Promise<ExpenseItem[]> {
+  return many(db, sql`
+    select ${ITEM} from expense_items i
+    where i.client_id = ${clientId} and i.employee_id = ${employeeId} and i.line_status = 'draft'
+    order by i.expense_date desc, i.created_at desc`)
+}
+
+export async function itemsOfClaim(db: Queryable, clientId: string, claimId: string): Promise<ExpenseItem[]> {
+  return many(db, sql`
+    select ${ITEM} from expense_items i where i.client_id = ${clientId} and i.claim_id = ${claimId}
+    order by i.expense_date, i.created_at`)
+}
+
+// What the employee already spent in a category on that day and in that
+// month, for the policy's day and month limits. Rejected lines don't count.
+export async function spentInCategory(
+  db: Queryable, clientId: string, employeeId: string, category: string, date: string, excludeId: string | null,
+): Promise<{ day: number; month: number }> {
+  return one(db, sql`
+    select coalesce(sum(amount) filter (where expense_date = ${date}::date), 0)::numeric as day,
+           coalesce(sum(amount), 0)::numeric as month
+    from expense_items
+    where client_id = ${clientId} and employee_id = ${employeeId} and category_code = ${category}
+      and line_status <> 'rejected'
+      and date_trunc('month', expense_date) = date_trunc('month', ${date}::date)
+      ${excludeId ? sql`and id <> ${excludeId}` : empty}`)
+}
+
+// ── Earlier expenses, for the duplicate checks ───────────────────────────────
+// Candidates only; app/lib/expenses/riskSignals.ts decides. Across EVERY
+// employee of the client: a colleague claiming the same bill is the point.
+export interface PriorRow {
+  id: string
+  employee_id: string
+  claim_no: string | null
+  rejected: boolean
+  merchant: string | null
+  expense_date: string
+  amount: number
+  category_code: string
+  vendor_gstin: string | null
+  invoice_no: string | null
+  sha256: string | null
+  phash: string | null
+  has_receipt: boolean
+}
+
+export async function priorCandidates(
+  db: Queryable,
+  clientId: string,
+  q: { excludeId: string | null; sha256: string | null; gstin: string | null; invoiceNoNorm: string | null; date: string; amount: number; employeeId: string },
+): Promise<PriorRow[]> {
+  return many(db, sql`
+    select i.id, i.employee_id, c.claim_no, i.line_status = 'rejected' as rejected, i.merchant, i.expense_date, i.amount,
+           i.category_code, i.vendor_gstin, i.invoice_no, r.sha256, r.phash, i.receipt_id is not null as has_receipt
+    from expense_items i
+    left join expense_receipts r on r.id = i.receipt_id
+    left join expense_claims c on c.id = i.claim_id
+    where i.client_id = ${clientId}
+      ${q.excludeId ? sql`and i.id <> ${q.excludeId}` : empty}
+      and (
+        ${q.sha256 ? sql`r.sha256 = ${q.sha256}` : sql`false`}
+        or ${q.gstin && q.invoiceNoNorm ? sql`(i.vendor_gstin = ${q.gstin} and i.invoice_no_norm = ${q.invoiceNoNorm})` : sql`false`}
+        or (i.expense_date = ${q.date}::date and abs(i.amount - ${q.amount}) <= 1)
+        or (i.expense_date between ${q.date}::date - 45 and ${q.date}::date + 45
+            and i.employee_id = ${q.employeeId} ${q.gstin ? sql`and i.vendor_gstin = ${q.gstin}` : sql`and false`})
+        or (i.employee_id = ${q.employeeId} and i.receipt_id is null and i.expense_date > ${q.date}::date - 60)
+      )
+    order by i.expense_date desc
+    limit 200`)
+}
+
+export async function priorById(db: Queryable, clientId: string, itemId: string): Promise<PriorRow | null> {
+  return maybeOne(db, sql`
+    select i.id, i.employee_id, c.claim_no, i.line_status = 'rejected' as rejected, i.merchant, i.expense_date, i.amount,
+           i.category_code, i.vendor_gstin, i.invoice_no, r.sha256, r.phash, i.receipt_id is not null as has_receipt
+    from expense_items i
+    left join expense_receipts r on r.id = i.receipt_id
+    left join expense_claims c on c.id = i.claim_id
+    where i.client_id = ${clientId} and i.id = ${itemId}`)
+}
+
+// Perceptual hashes of the client's receipts from the last 18 months, for the
+// "same bill photographed again" check. Compared in code (Hamming distance),
+// so it runs on any PostgreSQL version.
+export async function recentPhashes(db: Queryable, clientId: string, excludeReceiptId: string | null): Promise<{ receipt_id: string; phash: string; item_id: string | null }[]> {
+  return many(db, sql`
+    select r.id as receipt_id, r.phash, i.id as item_id
+    from expense_receipts r left join expense_items i on i.receipt_id = r.id
+    where r.client_id = ${clientId} and r.phash is not null and r.uploaded_at > now() - interval '18 months'
+      ${excludeReceiptId ? sql`and r.id <> ${excludeReceiptId}` : empty}
+    order by r.uploaded_at desc
+    limit 20000`)
+}
+
+// ── Claims ───────────────────────────────────────────────────────────────────
+export type ExpenseClaim = Pick<Row<'expense_claims'>,
+  | 'id' | 'client_id' | 'employee_id' | 'claim_no' | 'title' | 'purpose' | 'trip_id' | 'status' | 'total_claimed'
+  | 'total_approved' | 'policy_verdict' | 'declared_at' | 'submitted_at' | 'decided_at' | 'reimbursed_at'
+  | 'reimbursed_by' | 'reimbursement_ref' | 'reimbursement_mode' | 'created_at' | 'updated_at'>
+
+const CLAIM = sql`
+  c.id, c.client_id, c.employee_id, c.claim_no, c.title, c.purpose, c.trip_id, c.status, c.total_claimed,
+  c.total_approved, c.policy_verdict, c.declared_at, c.submitted_at, c.decided_at, c.reimbursed_at,
+  c.reimbursed_by, c.reimbursement_ref, c.reimbursement_mode, c.created_at, c.updated_at`
+
+export interface SubmitInput {
+  clientId: string
+  employeeId: string
+  itemIds: string[]
+  title: string
+  purpose: string | null
+  tripId: string | null
+  verdict: 'green' | 'amber' | 'red'
+}
+
+// Turns the employee's chosen drafts into a numbered claim. Run inside a
+// transaction: the drafts are locked first, so the same expense cannot go
+// into two claims at once, and a failure after the number is taken gives it
+// back (numbers stay gap-free, like credit notes). Null when any chosen item
+// is not one of the employee's drafts any more.
+export async function submitClaim(db: Queryable, s: SubmitInput): Promise<ExpenseClaim | null> {
+  const locked = await many<{ id: string; amount: number }>(db, sql`
+    select id, amount from expense_items
+    where id = any(${s.itemIds}) and client_id = ${s.clientId} and employee_id = ${s.employeeId} and line_status = 'draft'
+    for update`)
+  if (locked.length !== new Set(s.itemIds).size) return null
+  const total = locked.reduce((a, r) => a + Number(r.amount), 0)
+
+  const fy = financialYear(new Date())
+  const { last_no } = await one<{ last_no: number }>(db, sql`
+    insert into expense_claim_counters (client_id, financial_year, last_no) values (${s.clientId}, ${fy}, 1)
+    on conflict (client_id, financial_year) do update set last_no = expense_claim_counters.last_no + 1
+    returning last_no`)
+  const claimNo = `EXP/${fy}/${String(last_no).padStart(5, '0')}`
+
+  const { id } = await one<{ id: string }>(db, sql`
+    insert into expense_claims (client_id, employee_id, claim_no, title, purpose, trip_id, total_claimed, policy_verdict, declared_at)
+    values (${s.clientId}, ${s.employeeId}, ${claimNo}, ${s.title}, ${s.purpose}, ${s.tripId}, ${Math.round(total * 100) / 100}, ${s.verdict}, now())
+    returning id`)
+  await exec(db, sql`
+    update expense_items set claim_id = ${id}, line_status = 'pending', updated_at = now()
+    where id = any(${s.itemIds}) and client_id = ${s.clientId}`)
+  return claim(db, s.clientId, id)
+}
+
+export async function claim(db: Queryable, clientId: string, id: string): Promise<ExpenseClaim | null> {
+  return maybeOne(db, sql`select ${CLAIM} from expense_claims c where c.id = ${id} and c.client_id = ${clientId}`)
+}
+
+export async function claimsOfEmployee(db: Queryable, clientId: string, employeeId: string): Promise<(ExpenseClaim & { lines: number; rejected_lines: number })[]> {
+  return many(db, sql`
+    select ${CLAIM},
+           (select count(*)::int from expense_items i where i.claim_id = c.id) as lines,
+           (select count(*)::int from expense_items i where i.claim_id = c.id and i.line_status = 'rejected') as rejected_lines
+    from expense_claims c where c.client_id = ${clientId} and c.employee_id = ${employeeId}
+    order by c.submitted_at desc
+    limit 200`)
+}
+
+// Withdrawing gives the lines back as drafts; only while nobody has decided.
+export async function withdraw(db: Queryable, clientId: string, employeeId: string, id: string): Promise<boolean> {
+  const n = await exec(db, sql`
+    update expense_claims set status = 'withdrawn', updated_at = now()
+    where id = ${id} and client_id = ${clientId} and employee_id = ${employeeId} and status = 'submitted'
+      and not exists (select 1 from expense_items i where i.claim_id = ${id} and i.line_status <> 'pending')`)
+  if (n !== 1) return false
+  await exec(db, sql`
+    update expense_items set claim_id = null, line_status = 'draft', updated_at = now()
+    where claim_id = ${id} and client_id = ${clientId}`)
+  return true
+}
+
+// ── Deciding ─────────────────────────────────────────────────────────────────
+export interface LineDecision { itemId: string; approve: boolean; reason: string | null }
+
+// Applies finance's line decisions and settles the claim's status and the
+// approved total. A claim with every line rejected is rejected; some, partly
+// approved. Null when the claim is not waiting for a decision.
+export async function decide(db: Queryable, clientId: string, claimId: string, lines: LineDecision[]): Promise<ExpenseClaim | null> {
+  const open = await maybeOne(db, sql`
+    select id from expense_claims where id = ${claimId} and client_id = ${clientId} and status = 'submitted' for update`)
+  if (!open) return null
+  for (const l of lines) {
+    await exec(db, sql`
+      update expense_items set line_status = ${l.approve ? 'approved' : 'rejected'},
+        reject_reason = ${l.approve ? null : l.reason}, updated_at = now()
+      where id = ${l.itemId} and claim_id = ${claimId} and client_id = ${clientId}`)
+  }
+  const t = await one<{ approved: number; rejected: number; pending: number; total: number }>(db, sql`
+    select count(*) filter (where line_status = 'approved')::int as approved,
+           count(*) filter (where line_status = 'rejected')::int as rejected,
+           count(*) filter (where line_status = 'pending')::int as pending,
+           coalesce(sum(amount) filter (where line_status = 'approved'), 0)::numeric as total
+    from expense_items where claim_id = ${claimId}`)
+  if (t.pending > 0) return null // every line must be decided
+  const status = t.approved === 0 ? 'rejected' : t.rejected > 0 ? 'partly_approved' : 'approved'
+  await exec(db, sql`
+    update expense_claims set status = ${status}, total_approved = ${t.total}, decided_at = now(), updated_at = now()
+    where id = ${claimId}`)
+  return claim(db, clientId, claimId)
+}
+
+// ── Reimbursement ────────────────────────────────────────────────────────────
+export async function toReimburse(db: Queryable, clientId: string): Promise<(ExpenseClaim & { employee_name: string; employee_email: string | null })[]> {
+  return many(db, sql`
+    select ${CLAIM}, e.full_name as employee_name, e.email as employee_email
+    from expense_claims c join employees e on e.id = c.employee_id
+    where c.client_id = ${clientId} and c.status in ('approved', 'partly_approved')
+    order by c.decided_at
+    limit 500`)
+}
+
+export async function markReimbursed(
+  db: Queryable, clientId: string, claimIds: string[],
+  p: { date: string; mode: string; ref: string | null; by: string },
+): Promise<number> {
+  return exec(db, sql`
+    update expense_claims set status = 'reimbursed', reimbursed_at = ${p.date}, reimbursement_mode = ${p.mode},
+      reimbursement_ref = ${p.ref}, reimbursed_by = ${p.by}, updated_at = now()
+    where id = any(${claimIds}) and client_id = ${clientId} and status in ('approved', 'partly_approved')`)
+}
+
+// ── Categories a client uses ─────────────────────────────────────────────────
+export type ClientCategory = Pick<Row<'client_expense_categories'>, 'code' | 'name' | 'gl_code' | 'active'>
+
+export async function clientCategories(db: Queryable, clientId: string): Promise<ClientCategory[]> {
+  return many(db, sql`select code, name, gl_code, active from client_expense_categories where client_id = ${clientId} order by code`)
+}
+
+export async function saveClientCategory(db: Queryable, clientId: string, c: ClientCategory): Promise<void> {
+  await exec(db, sql`
+    insert into client_expense_categories (client_id, code, name, gl_code, active)
+    values (${clientId}, ${c.code}, ${c.name}, ${c.gl_code}, ${c.active})
+    on conflict (client_id, code) do update set name = excluded.name, gl_code = excluded.gl_code,
+      active = excluded.active, updated_at = now()`)
+}
+
+// The company's expense switches (Corporate settings).
+export async function clientExpenseSettings(db: Queryable, clientId: string): Promise<Pick<Row<'clients'>,
+  'expenses_enabled' | 'expense_max_age_days' | 'expense_receipt_required_above' | 'expense_approval_mode'> | null> {
+  return maybeOne(db, sql`
+    select expenses_enabled, expense_max_age_days, expense_receipt_required_above, expense_approval_mode
+    from clients where id = ${clientId}`)
+}

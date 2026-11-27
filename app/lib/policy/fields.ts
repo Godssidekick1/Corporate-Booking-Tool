@@ -12,6 +12,7 @@
 
 // 'list' holds codes (policy_rules.limit_list): airline codes or fare types.
 import { FARE_TYPE_LABEL } from './fareTypes'
+import { EXPENSE_CATEGORIES } from '../expenses/categories'
 
 export type FieldKind = 'numeric' | 'boolean' | 'tier' | 'list'
 
@@ -203,6 +204,33 @@ export const CATEGORIES: CategoryDef[] = [
   // The approval thresholds (auto_approve_under, finance_approval_over) were
   // removed on 2026-10-20: what a trip costs overall is expense management's
   // question. Rows already stored are not read, and drop out on the next save.
+
+  // ── Expenses ─────────────────────────────────────────────────────────────
+  // What an employee may claim, per band like everything else here (user,
+  // 2026-11-27: expense limits live in the policy group, not a master of
+  // their own). One section per default category (app/lib/expenses), checked
+  // by app/lib/expenses/expensePolicy.ts. A claim is never blocked by a limit:
+  // the flag travels to the approver.
+  {
+    id: 'expense', label: 'Expenses: general', color: '#FFF7ED', textColor: '#7C2D12',
+    description: 'Over a limit but within the grace: needs approval. Beyond it: out of policy. A claim is never blocked.',
+    fields: [
+      { key: 'expense_grace',          label: 'Grace above a limit',                  kind: 'numeric', travelType: 'expense',
+        help: 'Applies to every expense limit below. Empty: no grace.' },
+      { key: 'expense_grace_unit',     label: 'Grace counted as',                     kind: 'tier',    travelType: 'expense', options: GRACE_UNIT_OPTIONS,
+        inlineWith: 'expense_grace' },
+      { key: 'expense_receipt_above',  label: 'Receipt needed above', unit: '₹',      kind: 'numeric', travelType: 'expense',
+        help: "Empty: the company's own receipt limit. 0: every expense needs a receipt." },
+    ],
+  },
+  ...EXPENSE_CATEGORIES.map((c): CategoryDef => ({
+    id: `expense_${c.code}`, label: `Expenses: ${c.name}`, color: '#FFF7ED', textColor: '#7C2D12', description: c.hint,
+    fields: [
+      { key: `expense_${c.code}_item`,  label: 'Per expense', unit: '₹', kind: 'numeric', travelType: 'expense', help: 'Empty: no limit.' },
+      { key: `expense_${c.code}_day`,   label: 'Per day',     unit: '₹', kind: 'numeric', travelType: 'expense' },
+      { key: `expense_${c.code}_month`, label: 'Per month',   unit: '₹', kind: 'numeric', travelType: 'expense' },
+    ],
+  })),
 ]
 
 export const ALL_FIELDS: FieldDef[] = CATEGORIES.flatMap(c => c.fields)

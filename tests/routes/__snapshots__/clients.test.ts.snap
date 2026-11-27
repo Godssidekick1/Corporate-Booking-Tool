@@ -258,6 +258,10 @@ exports[`tmc/clients > PATCH: saves, normalises, and returns the same shape as G
     "dom_ticketing": true,
     "duplicate_booking_check": "off",
     "email": null,
+    "expense_approval_mode": "every_claim",
+    "expense_max_age_days": 60,
+    "expense_receipt_required_above": 500,
+    "expenses_enabled": false,
     "fare_rise_reapproval": null,
     "fare_rise_reapproval_unit": "pct",
     "fop_priority": [
@@ -431,6 +435,10 @@ exports[`tmc/clients > detail: the full Corporate Settings record 1`] = `
     "dom_ticketing": true,
     "duplicate_booking_check": "off",
     "email": null,
+    "expense_approval_mode": "every_claim",
+    "expense_max_age_days": 60,
+    "expense_receipt_required_above": 500,
+    "expenses_enabled": false,
     "fare_rise_reapproval": null,
     "fare_rise_reapproval_unit": "pct",
     "fop_priority": [

@@ -402,6 +402,7 @@ export type ClientSettings = Pick<Row<'clients'>,
   | 'within_policy_approval' | 'fare_rise_reapproval' | 'fare_rise_reapproval_unit' | 'approval_escalation_hours'
   | 'ticket_footer_text' | 'refund_markup' | 'refund_processing_fee' | 'tmc_cancellation_fee'
   | 'tmc_cancellation_fee_unit' | 'gst_rate'
+  | 'expenses_enabled' | 'expense_max_age_days' | 'expense_receipt_required_above' | 'expense_approval_mode'
 >
 
 const SETTINGS = sql`
@@ -416,7 +417,7 @@ const SETTINGS = sql`
   guest_bookings_allowed, out_of_policy_reason_required, out_of_policy_handling, duplicate_booking_check,
   within_policy_approval, fare_rise_reapproval, fare_rise_reapproval_unit, approval_escalation_hours,
   ticket_footer_text, refund_markup, refund_processing_fee, tmc_cancellation_fee, tmc_cancellation_fee_unit,
-  gst_rate`
+  gst_rate, expenses_enabled, expense_max_age_days, expense_receipt_required_above, expense_approval_mode`
 
 // Everything on the record except its identity, its TMC, its creation time and
 // setup_completed (derived onboarding progress, not a setting).
@@ -454,6 +455,9 @@ const SETTINGS_EDITABLE: Record<EditableSetting, Sql> = {
   refund_markup: sql`refund_markup`, refund_processing_fee: sql`refund_processing_fee`,
   tmc_cancellation_fee: sql`tmc_cancellation_fee`, tmc_cancellation_fee_unit: sql`tmc_cancellation_fee_unit`,
   gst_rate: sql`gst_rate`,
+  // Expenses (20261127000000_expenses): Corporate Settings, Controls and Approvals.
+  expenses_enabled: sql`expenses_enabled`, expense_max_age_days: sql`expense_max_age_days`,
+  expense_receipt_required_above: sql`expense_receipt_required_above`, expense_approval_mode: sql`expense_approval_mode`,
 }
 
 export async function settings(db: Queryable, clientId: string, tmcId: string): Promise<ClientSettings | null> {
