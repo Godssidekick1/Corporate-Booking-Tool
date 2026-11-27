@@ -9,7 +9,7 @@ import type { RiskSignal } from './riskSignals'
 // claimant would only teach how to get past them.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const EMPLOYEE_SIGNALS = new Set(['duplicate_file', 'duplicate_image', 'duplicate_invoice', 'same_bill', 'split_bill'])
+const EMPLOYEE_SIGNALS = new Set(['duplicate_file', 'duplicate_image', 'duplicate_invoice', 'same_bill', 'split_bill', 'incomplete_receipt'])
 
 export function employeeItem(i: ExpenseItem) {
   const risk = (i.risk as { signals?: RiskSignal[] } | null)?.signals ?? []

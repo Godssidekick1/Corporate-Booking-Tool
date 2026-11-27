@@ -83,7 +83,7 @@ export type SignalCode =
   | 'ai_generated' | 'edited_file' | 'pdf_modified' | 'no_camera_data' | 'captured_before_spend' | 'captured_long_after'
   | 'figures_wrong' | 'gstin_invalid' | 'gstin_other_state'
   | 'outside_trip' | 'other_state' | 'after_flight'
-  | 'unusual_amount' | 'just_under_threshold' | 'sequential_invoices'
+  | 'unusual_amount' | 'just_under_threshold' | 'sequential_invoices' | 'incomplete_receipt'
   | 'not_seen_before'
 
 export interface RiskSignal {

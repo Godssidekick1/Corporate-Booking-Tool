@@ -4,6 +4,7 @@ import { db } from '@/app/lib/db'
 import { route } from '@/app/lib/http/handler'
 import * as expenses from '@/app/lib/repositories/expenses'
 import { expenseCaller, canReimburse } from '@/app/lib/expenses/access'
+import { todayIst } from '@/app/lib/expenses/today'
 
 // ── GET /api/expense-review?tab=approve|reimburse|history ────────────────────
 // Finance's side (user, 2026-11-26: only finance reviews; everyone else only
@@ -31,6 +32,7 @@ export const GET = route(async (req: NextRequest) => {
   ])
   const rows = tab === 'reimburse' ? toReimburse : tab === 'history' ? done : toApprove
   return Response.json({
+    today: todayIst(),
     canReimburse: canReimburse(me),
     counts: { approve: toApprove.length, reimburse: toReimburse.length },
     claims: rows.map(c => ({

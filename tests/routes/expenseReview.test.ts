@@ -8,6 +8,7 @@ import { GET as reviewList } from '@/app/api/expense-review/route'
 import { GET as reviewClaim } from '@/app/api/expense-review/claims/[id]/route'
 import { POST as decide } from '@/app/api/expense-review/claims/[id]/decide/route'
 import { POST as reimburse } from '@/app/api/expense-review/reimburse/route'
+import { GET as exportCsv } from '@/app/api/expense-review/export/route'
 import { PATCH as decideApproval } from '@/app/api/approvals/[approvalId]/route'
 import * as approvals from '@/app/lib/repositories/approvals'
 import { call } from '../harness/call'
@@ -101,6 +102,19 @@ d('expense review', () => {
     expect((mine.json as { lines: { rejectReason: string | null }[] }).lines.map(l => l.rejectReason)).toContain('Same courier receipt as last month')
     // Decided once only.
     expect((await post(finance, { lines: itemIds.map(i => ({ itemId: i, approve: true })) })).status).toBe(409)
+  })
+
+  it('gives finance the claims to pay as CSV, for payroll and for the accounts', async () => {
+    expect((await call(exportCsv, { as: me, url: '/api/expense-review/export?type=payroll' })).status).toBe(403)
+    const payroll = await call(exportCsv, { as: finance, url: '/api/expense-review/export?type=payroll' })
+    expect(payroll.status).toBe(200)
+    const claimNo = (await one<{ claim_no: string }>(db, sql`select claim_no from expense_claims where id = ${claimId}`)).claim_no
+    expect(String(payroll.json)).toContain(claimNo)
+    expect(String(payroll.json)).toContain('366')
+    const accounts = String((await call(exportCsv, { as: finance, url: '/api/expense-review/export?type=accounting' })).json)
+    // Only the approved line, not the rejected one.
+    expect(accounts).toContain('Corner Cafe')
+    expect(accounts).not.toContain('Blue Dart')
   })
 
   it('only finance and admins mark claims paid back', async () => {
