@@ -30,6 +30,15 @@ export default function CorporateShell({ children }: { children: React.ReactNode
   const [me, setMe] = useState<Me | null>(null)
   const [firstLogin, setFirstLogin] = useState(false)
   const [pending, setPending] = useState(0)
+  const [expenseNav, setExpenseNav] = useState<{ enabled: boolean; canReview: boolean } | undefined>(undefined)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/expenses/nav').then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!cancelled && d) setExpenseNav({ enabled: d.enabled === true, canReview: d.canReview === true }) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -65,7 +74,7 @@ export default function CorporateShell({ children }: { children: React.ReactNode
 
   const e = me?.employee
   const items = e && !firstLogin
-    ? corporateNav(e.role, { canSelfBook: me.canSelfBook !== false, isApprover: me.isApprover === true, pendingApprovals: pending })
+    ? corporateNav(e.role, { canSelfBook: me.canSelfBook !== false, isApprover: me.isApprover === true, pendingApprovals: pending, expenses: expenseNav })
     : []
 
   return (

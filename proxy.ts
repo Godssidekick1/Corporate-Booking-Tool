@@ -33,7 +33,7 @@ import { PROTECTED, matchesBase } from '@/app/lib/navigation/protectedPaths'
 // and belong to no client, so these render empty for them (an employee
 // dashboard reading "your travel desk books for you" to the travel desk). /book
 // is NOT here: the desk books through it, for travellers (bookingActor).
-const CORPORATE_ONLY = ['/dashboard', '/settings', '/bookings', '/approvals', '/reports', '/profile', '/trips', '/organization']
+const CORPORATE_ONLY = ['/dashboard', '/settings', '/bookings', '/approvals', '/reports', '/profile', '/trips', '/organization', '/expenses', '/expense-review']
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
