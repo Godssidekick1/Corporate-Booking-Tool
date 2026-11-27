@@ -224,6 +224,24 @@ function NavIcon({ name, active }: { name?: string; active?: boolean }) {
   }
 
   switch (name) {
+    case 'receipt':
+      // A receipt with a torn foot.
+      return (
+        <svg {...common}>
+          <path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21z" />
+          <path d="M9 8h6M9 12h6M9 16h3" />
+        </svg>
+      )
+    case 'review':
+      // A receipt with a tick: claims to decide.
+      return (
+        <svg {...common}>
+          <path d="M5 3h10v9" />
+          <path d="M5 3v18l2-1.5 2 1.5 2-1.5" />
+          <path d="M8 8h4M8 12h3" />
+          <path d="M14 18l2 2 4-4" />
+        </svg>
+      )
     case 'dashboard':
       return (
         <svg {...common}>

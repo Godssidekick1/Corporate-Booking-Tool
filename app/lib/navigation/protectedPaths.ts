@@ -5,7 +5,7 @@
 // two can never disagree about which pages need a session.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const PROTECTED = ['/dashboard', '/settings', '/tmc', '/book', '/bookings', '/approvals', '/reports', '/profile', '/platform', '/trips', '/organization']
+export const PROTECTED = ['/dashboard', '/settings', '/tmc', '/book', '/bookings', '/approvals', '/reports', '/profile', '/platform', '/trips', '/organization', '/expenses', '/expense-review']
 
 // Exact-or-child-segment match: /book/flights matches /book, /bookmark does not.
 export function matchesBase(pathname: string, base: string): boolean {
