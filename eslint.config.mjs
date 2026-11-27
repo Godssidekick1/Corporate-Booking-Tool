@@ -76,6 +76,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Deployment packages (npm run release / db:update-kit): built output.
     "publish/**",
+    // The receipt reader's engine, copied from node_modules (scripts/copy-ocr-assets.mjs).
+    "public/ocr/**",
   ]),
 ]);
 
