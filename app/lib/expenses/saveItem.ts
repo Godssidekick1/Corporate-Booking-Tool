@@ -47,7 +47,7 @@ export async function saveItem(
     itemId: existing?.id ?? null, clientId: me.client_id, employeeId: me.id, category: p.categoryCode, merchant: p.merchant,
     date: p.expenseDate, amount: p.amount, hasReceipt: !!receipt, noReceiptReason: p.noReceiptReason, gstin: p.vendorGstin,
     invoiceNo: p.invoiceNo, taxable: p.taxableValue, cgst: p.cgst, sgst: p.sgst, igst: p.igst, cess: p.cess,
-    receipt: receipt ? { id: receipt.id, sha256: receipt.sha256, phash: receipt.phash, evidence: receipt.evidence } : null,
+    receipt: receipt ? { id: receipt.id, sha256: receipt.sha256, phash: receipt.phash, evidence: receipt.evidence, quality: receipt.quality } : null,
     billTime: p.billTime, stateOnBill: p.stateOnBill,
   }, todayIst())
 

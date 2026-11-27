@@ -30,10 +30,11 @@ const d = HAS_DB ? describe : describe.skip
 const pdf = (marker: string, producer = 'Uber Receipts') =>
   Buffer.from(`%PDF-1.7\n<< /Producer (${producer}) >>\n${marker}\n%%EOF`)
 
-async function upload(as: { id: string }, bytes: Buffer, name = 'bill.pdf') {
+async function upload(as: { id: string }, bytes: Buffer, name = 'bill.pdf', quality?: object) {
   actAs(as)
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), name)
+  if (quality) form.append('quality', JSON.stringify(quality))
   const res = await uploadReceipt(new NextRequest(new URL('/api/expenses/receipts', 'http://localhost'), { method: 'POST', body: form }), { params: Promise.resolve({}) })
   return { status: res.status, json: (await res.json()) as { receipt?: { id: string }; error?: string } }
 }
@@ -111,6 +112,15 @@ d('expenses: employee', () => {
     // Their receipt does not open for me; it does for finance.
     expect((await call(receiptFile, { as: me, url: `/api/expenses/receipts/${up.json.receipt!.id}`, params: { id: up.json.receipt!.id } })).status).toBe(404)
     expect((await call(receiptFile, { as: finance, url: `/api/expenses/receipts/${up.json.receipt!.id}`, params: { id: up.json.receipt!.id } })).status).toBe(200)
+  })
+
+  it('flags a cut-off or blurred receipt photo, to the employee and to finance', async () => {
+    const up = await upload(me, pdf('cut-off-photo'), 'bill.pdf', { cutOff: ['bottom'], sharp: false, tooDark: false, glare: false })
+    const res = await add(me, { ...base, expenseDate: '2026-11-18', amount: 210, receiptId: up.json.receipt!.id })
+    const item = (res.json as { item: Item & { warnings: { code: string; message: string }[] } }).item
+    expect(item.warnings).toEqual([expect.objectContaining({ code: 'incomplete_receipt', message: expect.stringMatching(/bottom.*blurred/) })])
+    const stored = await one<{ risk: { level: string } }>(db, sql`select risk from expense_items where id = ${item.id}`)
+    expect(stored.risk.level).toBe('warn')
   })
 
   it('refuses a file that is not a JPG, PNG or PDF, by its bytes', async () => {

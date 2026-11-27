@@ -446,6 +446,27 @@ export async function toReimburse(db: Queryable, clientId: string): Promise<(Exp
     limit 500`)
 }
 
+// Approved lines of the claims waiting to be paid back, for the accounts CSV.
+export async function approvedLinesToReimburse(db: Queryable, clientId: string): Promise<{
+  claim_no: string; employee_name: string; employee_email: string | null; expense_date: string; category_code: string
+  gl_code: string | null; merchant: string | null; vendor_gstin: string | null; invoice_no: string | null
+  taxable_value: number | null; cgst: number | null; sgst: number | null; igst: number | null; cess: number | null; amount: number
+  cost_centre: string | null; billable: boolean
+}[]> {
+  return many(db, sql`
+    select c.claim_no, e.full_name as employee_name, e.email as employee_email, i.expense_date, i.category_code,
+           cat.gl_code, i.merchant, i.vendor_gstin, i.invoice_no, i.taxable_value, i.cgst, i.sgst, i.igst, i.cess, i.amount,
+           cc.code as cost_centre, i.billable
+    from expense_items i
+    join expense_claims c on c.id = i.claim_id
+    join employees e on e.id = c.employee_id
+    left join client_expense_categories cat on cat.client_id = i.client_id and cat.code = i.category_code
+    left join cost_centres cc on cc.id = i.cost_centre_id
+    where i.client_id = ${clientId} and i.line_status = 'approved' and c.status in ('approved', 'partly_approved')
+    order by c.claim_no, i.expense_date, i.created_at
+    limit 20000`)
+}
+
 export async function markReimbursed(
   db: Queryable, clientId: string, claimIds: string[],
   p: { date: string; mode: string; ref: string | null; by: string },

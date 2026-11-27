@@ -134,7 +134,9 @@ export default function ExpensesPage() {
                     {i.readFromReceipt && <Chip bg="var(--color-info-bg)" fg="var(--color-info-fg)">Read from receipt</Chip>}
                     {!i.receiptId && <Chip bg="#f3f4f6" fg="var(--color-secondary)">No receipt</Chip>}
                     <Chip bg={v.bg} fg={v.fg} title={i.policyFlags.map(f => f.message).join('\n') || undefined}>{v.label}</Chip>
-                    {i.warnings.map(w => <Chip key={w.code} bg="var(--color-danger-bg)" fg="var(--color-danger-fg)" title={w.message}>Possible duplicate</Chip>)}
+                    {i.warnings.map(w => w.code === 'incomplete_receipt'
+                      ? <Chip key={w.code} bg="var(--color-warn-bg)" fg="var(--color-warn-fg)" title={w.message}>Incomplete photo</Chip>
+                      : <Chip key={w.code} bg="var(--color-danger-bg)" fg="var(--color-danger-fg)" title={w.message}>Possible duplicate</Chip>)}
                   </span>
                 </div>
               )

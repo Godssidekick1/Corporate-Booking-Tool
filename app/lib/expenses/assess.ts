@@ -31,7 +31,7 @@ export interface ItemFacts {
   sgst: number | null
   igst: number | null
   cess: number | null
-  receipt: { id: string; sha256: string; phash: string | null; evidence: unknown } | null
+  receipt: { id: string; sha256: string; phash: string | null; evidence: unknown; quality?: unknown } | null
   // From the reading, when there was one: time on the bill, the state named
   // in its address.
   billTime: string | null
@@ -114,6 +114,19 @@ export async function assessItem(db: Queryable, f: ItemFacts, today: string): Pr
     capPerItem: typeof capKey === 'number' ? toPaise(capKey) : null,
     receiptThreshold: toPaise(Number(settings?.expense_receipt_required_above ?? 500)),
   })
+
+  // The photo gate's findings (stored with the receipt at upload): a receipt
+  // cut off, blurred, dark or glared is worth finance's look.
+  const q = f.receipt?.quality as { cutOff?: string[] | null; sharp?: boolean; tooDark?: boolean; glare?: boolean } | null | undefined
+  if (q) {
+    const problems = [
+      q.cutOff?.length ? `runs off the picture at the ${q.cutOff.join(' and ')}` : null,
+      q.sharp === false ? 'blurred' : null,
+      q.tooDark ? 'too dark' : null,
+      q.glare ? 'glare on the text' : null,
+    ].filter(Boolean)
+    if (problems.length) risk.push({ code: 'incomplete_receipt', level: 'warn', message: `Incomplete or unclear photo: ${problems.join(', ')}.` })
+  }
 
   return { verdict: policy.verdict, policyFlags: policy.flags, checks, risk, riskLevel: riskLevel(risk) }
 }
