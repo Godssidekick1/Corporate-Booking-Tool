@@ -76,6 +76,11 @@ export interface Client {
   tmc_cancellation_fee: number
   tmc_cancellation_fee_unit: string
   gst_rate: number
+  // Expenses (app/lib/expenses).
+  expenses_enabled: boolean
+  expense_max_age_days: number
+  expense_receipt_required_above: number
+  expense_approval_mode: string
 }
 
 // The generic setter every tab uses. Declared once so a tab cannot accidentally
