@@ -29,7 +29,10 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      {/* Extensions such as Grammarly add attributes to <body> before React
+          loads; suppressHydrationWarning ignores attribute differences on this
+          one element only, so real mismatches in the page still report. */}
+      <body className="min-h-full flex flex-col" suppressHydrationWarning>
         {/* Signed-in pages only: 10 minutes without input signs out. */}
         <IdleSignOut />
         {/* Our own confirm box (useConfirm), in place of window.confirm(). */}
