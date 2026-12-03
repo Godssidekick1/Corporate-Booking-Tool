@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useConfirm } from '@/app/components/confirm/ConfirmProvider'
 import { SkeletonRecord } from '@/app/components/Skeleton'
 import { Chip, CLAIM_STATUS, PAYMENT_LABEL, VERDICT_CHIP, dayLabel, rupees, type ExpenseRow } from '@/app/components/expenses/shared'
+import ReceiptPreview from '@/app/components/expenses/ReceiptPreview'
 
 // ── /expense-review/[id] ─────────────────────────────────────────────────────
 // One claim for its reviewer. The bill is ALWAYS on screen beside what was
@@ -201,10 +202,7 @@ export default function ReviewClaimPage({ params }: { params: Promise<{ id: stri
             <QualityBadge line={line} />
             <div style={s.billBox}>
               {line.receiptId
-                ? <object data={`/api/expenses/receipts/${line.receiptId}`} aria-label="The receipt" style={{ width: '100%', height: 380, border: 0, borderRadius: 6, background: '#fff' }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/api/expenses/receipts/${line.receiptId}`} alt="The receipt" style={{ maxWidth: '100%', maxHeight: 380, objectFit: 'contain' }} />
-                  </object>
+                ? <ReceiptPreview key={line.receiptId} src={`/api/expenses/receipts/${line.receiptId}`} maxHeight={380} />
                 : <div style={{ padding: 30, textAlign: 'center', color: '#C7CCE8', fontSize: 13 }}>
                     No receipt.{line.noReceiptReason ? <> Reason given: “{line.noReceiptReason}”</> : ' No reason given.'}
                   </div>}
