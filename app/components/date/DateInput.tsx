@@ -78,9 +78,15 @@ export default function DateInput(props: DateInputProps) {
   }, [current, rangeStart, today, min, max, months])
 
   // Placed against the window (position: fixed), so a scrolling panel such as
-  // a slide-over cannot clip it: below the field, or above when there is more
-  // room there; right-aligned when it would run off the right edge. Phones get
-  // the bottom sheet from the stylesheet instead.
+  // a slide-over cannot clip it: below the field if it fits, else above if it
+  // fits there, else wherever keeps all of it on screen (over the field; a
+  // window shorter than the calendar scrolls inside it). Right-aligned when it
+  // would run off the right edge. Phones get the bottom sheet from the
+  // stylesheet instead.
+  //
+  // Its height is measured, not assumed: a two-month view with a six-week
+  // month is taller than a guess, and opening "above" on a guess pushed the
+  // month names and arrows off the top of the window.
   //
   // The page is zoomed to 90% on large screens (globals.css): a field's box is
   // measured in zoomed pixels but styles are set in unzoomed ones, so the
@@ -91,23 +97,41 @@ export default function DateInput(props: DateInputProps) {
     const el = wrap.current
     const pop = popRef.current
     if (!el || !pop) return
-    const set = (c: Record<'position' | 'top' | 'bottom' | 'left' | 'right', string>) => Object.assign(pop.style, c)
-    if (window.innerWidth <= 640) { set({ position: '', top: '', bottom: '', left: '', right: '' }); return }
+    type Key = 'position' | 'top' | 'bottom' | 'left' | 'right' | 'maxHeight' | 'overflowY'
+    const set = (c: Record<Key, string>) => Object.assign(pop.style, c)
+    if (window.innerWidth <= 640) {
+      set({ position: '', top: '', bottom: '', left: '', right: '', maxHeight: '', overflowY: '' })
+      return
+    }
     const r = el.getBoundingClientRect()
     const scale = el.offsetWidth ? r.width / el.offsetWidth : 1
     const vw = window.innerWidth / scale
     const vh = window.innerHeight / scale
     const top = r.top / scale, bottom = r.bottom / scale, left = r.left / scale, right = r.right / scale
     const width = months === 2 ? 650 : 330
-    const height = 440
-    const up = vh - bottom < height && top > vh - bottom
-    const alignRight = left + width > vw - 12 && right - width > 12
+    const GAP = 6, EDGE = 12
+    // Its natural height (layout pixels, like the styles: not zoomed), with any
+    // cap from an earlier placement lifted first.
+    pop.style.maxHeight = ''
+    pop.style.overflowY = ''
+    const natural = pop.scrollHeight || 440
+    const room = vh - 2 * EDGE
+    const height = Math.min(natural, room)
+    const topPx =
+      bottom + GAP + height <= vh - EDGE ? bottom + GAP           // below
+      : top - GAP - height >= EDGE ? top - GAP - height           // above
+      : Math.max(EDGE, vh - EDGE - height)                        // neither: all of it on screen
+    const alignRight = left + width > vw - EDGE && right - width > EDGE
     set({
       position: 'fixed',
-      top: up ? 'auto' : `${bottom + 6}px`,
-      bottom: up ? `${vh - top + 6}px` : 'auto',
-      left: alignRight ? 'auto' : `${Math.max(12, left)}px`,
-      right: alignRight ? `${Math.max(12, vw - right)}px` : 'auto',
+      top: `${topPx}px`,
+      bottom: 'auto',
+      left: alignRight ? 'auto' : `${Math.max(EDGE, left)}px`,
+      right: alignRight ? `${Math.max(EDGE, vw - right)}px` : 'auto',
+      // Only a window shorter than the calendar scrolls it; otherwise nothing
+      // is clipped (the stub's notches sit on the popover's edge).
+      maxHeight: natural > room ? `${room}px` : '',
+      overflowY: natural > room ? 'auto' : '',
     })
   }, [months])
 
