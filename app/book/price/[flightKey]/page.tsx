@@ -165,6 +165,11 @@ export default function SelectFarePage() {
     const wantedIndex = stored.fareOptions.findIndex(f => f.pricingKey === wanted)
     const startFare = defaultFare(stored)
     const startIndex = wantedIndex >= 0 ? wantedIndex : Math.max(0, stored.fareOptions.findIndex(f => f === startFare))
+    // Seeding this page's state, once, from what the results page kept in
+    // sessionStorage (as the round-trip and details pages do). It cannot be
+    // read during render: the server has no sessionStorage, so the first
+    // render would differ between server and browser.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setFlight(stored)
     setSelectedFareIndex(startIndex)
     runPricing(stored, startIndex)

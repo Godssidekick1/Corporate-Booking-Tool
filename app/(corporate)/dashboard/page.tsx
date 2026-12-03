@@ -143,8 +143,9 @@ export default function DashboardPage() {
   // across client-side navigation, so a mount-only fetch would keep
   // showing stale statuses (e.g. a booking stuck showing "pending
   // approval" here even after it was actually approved elsewhere).
+  // `loading` starts true and only the first load is not silent, so this never
+  // needs to turn the spinner on -- only off.
   async function loadDashboardData(opts?: { silent?: boolean }) {
-    if (!opts?.silent) setLoading(true)
     try {
       const r = await fetch('/api/me')
       const data: MeResponse = await r.json()
@@ -184,6 +185,9 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
+    // Every state change in loadDashboardData comes after its first await; the
+    // rule cannot see through an async function with a catch.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadDashboardData()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router])

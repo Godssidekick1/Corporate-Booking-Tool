@@ -68,12 +68,32 @@ cancelling one passenger of several. Also in the code: whether search's
 | `seat_selection` tier in the evaluator never fires | [evaluateBooking.ts](../../app/lib/rule-engine/evaluateBooking.ts) | No config field exists; remove if never wired |
 | `hold_auto_issue`, `sbt_ticketing` columns are reserved | [clientGates.ts](../../app/lib/clients/clientGates.ts) | Nothing to gate yet |
 | Receipt reader gaps | [receiptParser.ts](../../app/lib/expenses/receiptParser.ts) | Fill a date several lines agree on; read the restaurant behind a delivery app; suggest "what was it for" from the item; read an unsplit "Taxes" line |
-| `npm run lint` reports 7 errors and 13 warnings (3 Dec 2026) | `(corporate)/dashboard`, `(corporate)/profile`, `book/price/[flightKey]`, `tmc/configurations/approvals` (page and `DirectChain.tsx`), `types.generated.ts` | React's newer hook rules (state set directly inside an effect; a function used before it is declared) and an empty generated interface. The pages work; fix one page at a time and click through it |
+| `npm run lint` reports 11 warnings, no errors (3 Dec 2026) | `api/internal/test-amadeus`, `book/details`, `book/flights`, `AppShell.tsx`, `platform/SignOutButton.tsx`, `tmc/dashboard`, `tmc/configurations/traveller-profiles`, `tests/routes/refreshFare.test.ts` | Unused variables, stale `eslint-disable` lines, and `window.location.href` used for in-app navigation. The 7 errors were fixed on 3 Dec 2026 (see below) |
 | `schema/baseline.sql` dates from 3 Nov 2026 | [schema/](../../schema/) | Harmless (newer migrations apply on top) but worth `npm run db:baseline` |
 
 Done on 3 December 2026: old copies, zips, stray files, `.env` backups,
 `vercel.json` and the out-of-date `CBT-Architecture.docx` removed from the
 root; `README.md` points to this handbook.
+
+Also on 3 December 2026, the 7 lint errors from React's newer hook rules:
+- **Approvals, direct chain and "Applies to"**: loading on every pick could
+  let a slow, older answer overwrite the newer one (pick person A, then B;
+  A's chain arrives last and shows under B's name). Each load now ignores an
+  answer for a pick that is no longer current (`DirectChain.tsx` with a
+  guard; "Applies to" by being remounted with a `key` per client and
+  category).
+- **Approvals, step editor**: copied its template into state with an effect;
+  it is now keyed by template and version, so a different template starts it
+  afresh.
+- **Dashboard**: a leftover `setLoading(true)` removed (loading starts true).
+- **Profile**: the load-on-open effect now follows the function it calls.
+- **Price page, and the two loaders above**: an explained
+  `eslint-disable-next-line`, as the round-trip and details pages already
+  had. Reading sessionStorage during render would differ between server and
+  browser; the loaders only change state after an `await`, which the rule
+  cannot see.
+- **`types.generated.ts`**: the generator writes `Record<never, never>` for
+  an empty list of views instead of an empty interface.
 
 ## How to pick what to do next
 
