@@ -13,14 +13,20 @@
 //   DB-CHANGES.md      for each migration ADDED since <date>: why it exists
 //                      (its header) and the statements that change tables,
 //                      columns, constraints, indexes, policies and data
+//   apply-in-pgadmin.sql  the same migrations as ONE script for pgAdmin's
+//                      Query Tool (no Node needed): each file in its own
+//                      guarded block that skips it if schema_migrations
+//                      already has it, runs it, and records it with the
+//                      same sha256 migrate.mjs would
 //   README.md          back up, preview (--status), apply, check, roll back
 //
-// Not a hand-written SQL script on purpose: run through migrate.mjs, every
-// file is recorded in schema_migrations, so nothing is applied twice and the
-// next release's migrations follow on cleanly.
+// Either way every file is recorded in schema_migrations, so nothing is
+// applied twice and the next release's migrations (by either route) follow
+// on cleanly.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { execFileSync, execSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -98,8 +104,74 @@ const md = [
 ].join('\n')
 writeFileSync(join(out, 'DB-CHANGES.md'), md)
 
+// One script for pgAdmin. Each migration becomes a DO block: it is skipped if
+// already recorded, else its file runs through EXECUTE (several statements
+// in one string are allowed there) and is recorded, all in one transaction,
+// as migrate.mjs does. The sha256 is taken exactly as migrate.mjs takes it
+// (line endings made \n), so migrate.mjs later sees these files as applied
+// and unchanged.
+const sql = [
+  `-- Database changes since ${since} (up to commit ${commit}): ${fresh.length} migrations.`,
+  '-- Run as the database OWNER in pgAdmin: Query Tool on the cbt database, open this',
+  '-- file, Execute (F5), with auto-commit on (the default). Back up first.',
+  '--',
+  '-- Each migration is one block, applied and recorded in schema_migrations in one',
+  '-- transaction; one already recorded is skipped. If a block fails, nothing of it',
+  '-- is applied and the run stops there: fix the cause and run the whole file again;',
+  '-- it carries on from the failed one. Messages tab: "applied" or "skipped" per file.',
+  '-- DB-CHANGES.md says what each one does and why.',
+  '',
+  'create table if not exists public.schema_migrations (',
+  '  filename   text primary key,',
+  '  sha256     text not null,',
+  '  applied_at timestamptz not null default now()',
+  ');',
+  'alter table public.schema_migrations enable row level security;',
+  '',
+  ...fresh.flatMap((f, i) => {
+    const text = readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n')
+    const sha256 = createHash('sha256').update(text).digest('hex')
+    if (/\$(kit|mig)\$/.test(text)) throw new Error(`${f} uses the $kit$/$mig$ quotes this script wraps it in`)
+    if (/\bconcurrently\b/i.test(text.replace(/--[^\n]*/g, ''))) throw new Error(`${f} uses CONCURRENTLY, which cannot run inside a block`)
+    return [
+      `-- ── ${i + 1}/${fresh.length}. ${f} ${'─'.repeat(Math.max(3, 60 - f.length))}`,
+      'do $kit$',
+      'begin',
+      `  if exists (select 1 from public.schema_migrations where filename = '${f}') then`,
+      `    raise notice '${f}: already applied, skipped';`,
+      '    return;',
+      '  end if;',
+      '  execute $mig$',
+      text.trimEnd(),
+      '$mig$;',
+      `  insert into public.schema_migrations (filename, sha256) values ('${f}', '${sha256}');`,
+      `  raise notice '${f}: applied';`,
+      'end',
+      '$kit$;',
+      '',
+    ]
+  }),
+  '-- Check: every file above should be listed.',
+  'select filename, applied_at from public.schema_migrations',
+  `where filename in (${fresh.map(f => `'${f}'`).join(', ')})`,
+  'order by filename;',
+  '',
+].join('\n')
+writeFileSync(join(out, 'apply-in-pgadmin.sql'), sql)
+
 writeFileSync(join(out, 'README.md'), [
   `# Bring a database up to date (dump of ${since} or later)`,
+  '',
+  '## In pgAdmin (no Node needed)',
+  '',
+  '1. **Back up first** (right-click the database › Backup…, or the `pg_dump` line below).',
+  '2. Open the **Query Tool** on the database, as its owner, then open `apply-in-pgadmin.sql` and **Execute (F5)**.',
+  '3. The Messages tab says "applied" or "skipped" for each file. The final query lists every file as recorded.',
+  '',
+  'Each migration applies in one transaction and is recorded in `schema_migrations`, exactly as below. If one fails,',
+  'nothing of it is applied and the run stops: fix the cause and run the whole file again; it skips what is done.',
+  '',
+  '## With the migration runner',
   '',
   'Run on a machine that can reach the database, with Node.js and the project\'s `node_modules` (for `pg`).',
   '',
