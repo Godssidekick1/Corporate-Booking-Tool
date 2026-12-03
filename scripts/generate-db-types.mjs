@@ -93,7 +93,9 @@ for (const r of rows) {
   target.get(r.table_name).push(`    ${r.column_name}: ${tsType(r.udt_name)}${nullable ? ' | null' : ''}`)
 }
 
-const block = (name, map) =>
+// An empty map (no views today) is written as a type with no keys: an empty
+// `interface {}` would accept any value at all, and ESLint rejects it.
+const block = (name, map) => map.size === 0 ? `export type ${name} = Record<never, never>` :
   `export interface ${name} {\n` +
   [...map.entries()].map(([t, cols]) => `  ${t}: {\n${cols.join('\n')}\n  }`).join('\n') +
   `\n}`

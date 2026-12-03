@@ -79,44 +79,56 @@ export default function DirectChain() {
   const [mode, setMode] = useState<'sequential' | 'parallel'>('sequential')
   const [quorum, setQuorum] = useState<'any' | 'all'>('all')
 
-  const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [existing, setExisting] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
-  async function loadChain() {
-    setLoading(true); setError(''); setSuccess('')
-    try {
-      const qs = new URLSearchParams({ clientId, category })
-      if (employeeId) qs.set('employeeId', employeeId)
-      const d = await fetch(`/api/tmc/approval-chains/direct?${qs}`).then(r => r.json())
-      if (!d.ok) { setError(d.error || 'Could not load the chain.'); return }
+  // Which chain the form is showing. `chainKey` is the one picked above;
+  // `shownKey` the one whose answer has arrived. While they differ, it is
+  // loading -- worked out here rather than set at the start of every fetch.
+  const chainKey = clientId ? `${clientId}|${category}|${employeeId}` : ''
+  const [shownKey, setShownKey] = useState('')
+  const loading = chainKey !== '' && shownKey !== chainKey
+  // Bumped to read the same chain again (after removing it).
+  const [reloads, setReloads] = useState(0)
 
-      if (d.chain) {
-        setApprovers(d.chain.approvers.length ? d.chain.approvers : [blankApprover()])
-        setMode(d.chain.mode)
-        setQuorum(d.chain.quorum)
-        setExisting(true)
-      } else {
-        setApprovers([blankApprover()])
-        setMode('sequential')
-        setQuorum('all')
-        setExisting(false)
-      }
-      setDirty(false)
-    } finally { setLoading(false) }
-  }
+  // A new client, person or category starts with no message from the last one.
+  function clearMessages() { setError(''); setSuccess('') }
 
   // The roster fetch that used to live here is gone: useLookup owns fetching,
   // debouncing and the last-write-wins guard for both employee pickers.
 
   useEffect(() => {
     if (!clientId) return
-    loadChain()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clientId, category, employeeId])
+    // Only the latest pick may fill the form: switching person while an
+    // earlier answer is still on its way must not let that answer land last.
+    let current = true
+    const qs = new URLSearchParams({ clientId, category })
+    if (employeeId) qs.set('employeeId', employeeId)
+    fetch(`/api/tmc/approval-chains/direct?${qs}`)
+      .then(r => r.json())
+      .then(d => {
+        if (!current) return
+        if (!d.ok) { setError(d.error || 'Could not load the chain.'); return }
+        if (d.chain) {
+          setApprovers(d.chain.approvers.length ? d.chain.approvers : [blankApprover()])
+          setMode(d.chain.mode)
+          setQuorum(d.chain.quorum)
+          setExisting(true)
+        } else {
+          setApprovers([blankApprover()])
+          setMode('sequential')
+          setQuorum('all')
+          setExisting(false)
+        }
+        setDirty(false)
+      })
+      .catch(() => { if (current) setError('Could not load the chain.') })
+      .finally(() => { if (current) setShownKey(`${clientId}|${category}|${employeeId}`) })
+    return () => { current = false }
+  }, [clientId, category, employeeId, reloads])
 
   function update(i: number, patch: Partial<Approver>) {
     setApprovers(prev => prev.map((a, idx) => (idx === i ? { ...a, ...patch } : a)))
@@ -171,7 +183,7 @@ export default function DirectChain() {
       if (employeeId) qs.set('employeeId', employeeId)
       const d = await fetch(`/api/tmc/approval-assignments?${qs}`, { method: 'DELETE' }).then(r => r.json())
       if (!d.ok) { setError(d.error || 'Could not remove the chain.'); return }
-      await loadChain()
+      setReloads(n => n + 1)
       setSuccess('Approval chain removed.')
     } finally { setSaving(false) }
   }
@@ -195,6 +207,7 @@ export default function DirectChain() {
               // Switching clients invalidates whoever was picked from the old
               // one's roster.
               setEmployeeId('')
+              clearMessages()
             }}
             options={clientLookup.options}
             onSearch={clientLookup.onSearch}
@@ -209,7 +222,7 @@ export default function DirectChain() {
           <label style={s.label}>Applies to</label>
           <SearchableSelect
             value={employeeId}
-            onChange={setEmployeeId}
+            onChange={next => { setEmployeeId(next); clearMessages() }}
             options={employeeLookup.options}
             onSearch={employeeLookup.onSearch}
             loading={employeeLookup.loading}
@@ -227,7 +240,7 @@ export default function DirectChain() {
 
         <div style={s.field}>
           <label style={s.label}>For</label>
-          <select value={category} onChange={e => setCategory(e.target.value)} style={{ ...s.input, width: 180 }}>
+          <select value={category} onChange={e => { setCategory(e.target.value); clearMessages() }} style={{ ...s.input, width: 180 }}>
             {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
         </div>

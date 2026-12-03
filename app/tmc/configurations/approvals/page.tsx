@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { SkeletonTable } from '@/app/components/Skeleton'
 import SearchableSelect from '@/app/components/SearchableSelect'
 import { useLookup, clientOption } from '@/app/hooks/useLookup'
@@ -282,7 +282,9 @@ function TemplateBuilder({ chains, onChanged, onError, onSuccess }: {
             chosen per client — a person exists at one client, so naming one here could never
             travel.
           </div>
-          <StepEditor chain={selected} onChanged={onChanged} onError={onError} onSuccess={onSuccess} />
+          {/* Keyed by template and version: a different template, or a newer
+              save of this one, starts the editor afresh from what was saved. */}
+          <StepEditor key={`${selected.id}:${selected.version}`} chain={selected}onChanged={onChanged} onError={onError} onSuccess={onSuccess} />
         </div>
       )}
     </>
@@ -302,10 +304,6 @@ function StepEditor({ chain, onChanged, onError, onSuccess }: {
   const [quorum, setQuorum] = useState<ChainQuorum>(chain.quorum)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    setSteps(chain.tiers); setMode(chain.mode); setQuorum(chain.quorum); setDirty(false)
-  }, [chain.id, chain.version])
 
   // The modes read step numbers differently: sequential walks distinct numbers
   // in order, parallel raises everything at once and the engine collapses them
@@ -498,6 +496,7 @@ function AssignTemplate({ chains, onChanged, onError, onSuccess }: {
             steps={template.tiers}
           />
           <AppliesTo
+            key={`${clientId}:${category}`}
             clientId={clientId}
             category={category}
             templateId={template.id}
@@ -528,16 +527,26 @@ function AppliesTo({ clientId, category, templateId, onError, onSuccess }: {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => { load() }, [clientId, category])
-
-  async function load() {
-    setLoading(true)
+  // Reads the roster and shows it.
+  async function readRoster() {
     try {
       const d = await fetch(`/api/tmc/approval-assignments?clientId=${clientId}`).then(r => r.json())
       if (!d.ok) { onError(d.error || 'Could not load the roster.'); return }
       setRoster(d.employees); setBands(d.bands ?? []); setDefaults(d.defaults); setSelected(new Set())
     } finally { setLoading(false) }
   }
+
+  // After an assignment: the spinner, then the roster again.
+  async function load() {
+    setLoading(true)
+    await readRoster()
+  }
+
+  // The parent keys this component by client and category, so every new pick
+  // mounts it afresh with `loading` already true, and an answer still on its
+  // way for the previous pick lands on an unmounted component and is dropped.
+  const readRosterOnMount = useEffectEvent(() => { readRoster() })
+  useEffect(() => { readRosterOnMount() }, [])
 
   // One writer for all three rungs, so "assign" means the same thing wherever
   // it is called from and the ladder cannot drift apart across three functions.

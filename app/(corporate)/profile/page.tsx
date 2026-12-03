@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, Suspense } from 'react'
+import { useEffect, useEffectEvent, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { CountrySelect, RegionSelect, CitySelect, DateField } from '@/app/components/places/PlacePickers'
@@ -99,10 +99,6 @@ function ProfilePageInner() {
     return () => clearTimeout(t)
   }, [leaving])
 
-  useEffect(() => {
-    loadProfile()
-  }, [])
-
   async function loadProfile() {
     try {
       const res = await fetch('/api/employees/me')
@@ -139,6 +135,13 @@ function ProfilePageInner() {
       setLoading(false)
     }
   }
+
+  // Once, on opening. After loadProfile, which it calls. Every state change in
+  // loadProfile comes after its first await; the rule cannot see through an
+  // async function with a catch, and reports it as synchronous.
+  const loadProfileOnMount = useEffectEvent(() => { loadProfile() })
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { loadProfileOnMount() }, [])
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm(prev => ({ ...prev, [key]: value }))

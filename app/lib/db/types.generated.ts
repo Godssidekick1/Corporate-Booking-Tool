@@ -864,9 +864,7 @@ export interface Tables {
   }
 }
 
-export interface Views {
-
-}
+export type Views = Record<never, never>
 
 export type TableName = keyof Tables
 export type Row<T extends TableName> = Tables[T]
