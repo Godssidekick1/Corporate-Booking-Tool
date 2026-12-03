@@ -68,3 +68,7 @@ demo-logins.txt
 
 # receipt reader engine, copied from node_modules (scripts/copy-ocr-assets.mjs)
 /public/ocr/
+
+# Claude Code runtime state
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
