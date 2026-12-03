@@ -7,6 +7,7 @@ import DateInput from '@/app/components/date/DateInput'
 import { useConfirm } from '@/app/components/confirm/ConfirmProvider'
 import { SkeletonForm } from '@/app/components/Skeleton'
 import { CategoryIcon, PAYMENT_LABEL, rupees, type Category, type ExpenseRow } from '@/app/components/expenses/shared'
+import ReceiptPreview from '@/app/components/expenses/ReceiptPreview'
 import { suggestCategory } from '@/app/lib/expenses/categories'
 import { fillable, type ReceiptReading } from '@/app/lib/expenses/receiptParser'
 import type { QualityReport } from '@/app/lib/expenses/receiptQuality'
@@ -29,7 +30,14 @@ interface Overview {
   drafts: ExpenseRow[]
 }
 
-type FieldKey = 'merchant' | 'date' | 'amount' | 'gstin' | 'invoiceNo' | 'taxable' | 'cgst' | 'sgst' | 'igst' | 'category'
+type FieldKey = 'merchant' | 'date' | 'amount' | 'gstin' | 'invoiceNo' | 'taxable' | 'cgst' | 'sgst' | 'igst' | 'category' | 'currency'
+
+// The form fields each read field fills: cleared when that reading's receipt
+// is replaced or removed.
+const READ_INTO: Record<FieldKey, (keyof Form)[]> = {
+  merchant: ['merchant'], date: ['date'], amount: ['amount'], gstin: ['gstin'], invoiceNo: ['invoiceNo'], taxable: ['taxable'],
+  cgst: ['cgst'], sgst: ['sgst'], igst: ['igst'], category: ['categoryCode'], currency: ['originalCurrency', 'originalAmount'],
+}
 
 interface Form {
   categoryCode: string
@@ -88,6 +96,10 @@ export default function AddExpensePage() {
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
+  // Reading a receipt takes seconds, and the employee may pick a category or
+  // type meanwhile: the reading is applied against the form as it is THEN.
+  const formRef = useRef(form)
+  useEffect(() => { formRef.current = form }, [form])
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search)
@@ -126,10 +138,23 @@ export default function AddExpensePage() {
     if (field) setReadKeys(k => { const n = new Set(k); n.delete(field); return n })
   }
 
+  // Values the last reading filled came from a receipt that is no longer there:
+  // left in place, a parking slip would keep a food bill's merchant and amount.
+  // Anything the employee typed over is theirs (set() drops its key) and stays.
+  function clearReading() {
+    const cleared = Object.fromEntries([...readKeys].flatMap(k => READ_INTO[k]).map(key => [key, EMPTY[key]]))
+    setForm(f => ({ ...f, ...cleared }))
+    formRef.current = { ...formRef.current, ...cleared }
+    setReadKeys(new Set())
+    setSuggested(null)
+  }
+
   async function onFile(file: File) {
     if (!data) return
     setError(null)
     setNoReceipt(false)
+    clearReading()
+    if (receipt?.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(receipt.previewUrl)
     const previewUrl = URL.createObjectURL(file)
     setReceipt({ previewUrl, contentType: file.type, receiptId: null, uploading: true, reading: true, step: 'Reading the receipt', quality: null, result: null, error: null })
 
@@ -169,6 +194,7 @@ export default function AddExpensePage() {
     if (r.currency && r.currency.value !== 'INR') {
       next.originalCurrency = r.currency.value
       if (r.total) next.originalAmount = String(r.total.value / 100)
+      filled.add('currency')
     }
     if (fillable(r.gstin)) put('gstin', 'gstin', r.gstin.value)
     if (fillable(r.invoiceNo)) put('invoiceNo', 'invoiceNo', r.invoiceNo.value)
@@ -176,13 +202,18 @@ export default function AddExpensePage() {
     if (fillable(r.cgst)) put('cgst', 'cgst', String(r.cgst.value / 100))
     if (fillable(r.sgst)) put('sgst', 'sgst', String(r.sgst.value / 100))
     if (fillable(r.igst)) put('igst', 'igst', String(r.igst.value / 100))
-    const guess = suggestCategory(r.merchant?.value ?? null, text)
-    if (guess && data?.categories.some(c => c.code === guess.code)) {
+    // A category the employee already picked is theirs: the suggestion is
+    // applied, and claimed as applied, only when the category is still empty.
+    // A merchant the reader was unsure of is a guess, so it is not named as the
+    // reason ("suggested from World Ifch Park").
+    const merchant = fillable(r.merchant) ? r.merchant.value : null
+    const guess = suggestCategory(merchant, text)
+    if (guess && !formRef.current.categoryCode && data?.categories.some(c => c.code === guess.code)) {
       next.categoryCode = guess.code
       filled.add('category')
-      setSuggested(r.merchant?.value ?? null)
+      setSuggested(merchant ?? 'the receipt')
     }
-    setForm(f => ({ ...f, ...Object.fromEntries(Object.entries(next).filter(([k]) => k === 'categoryCode' ? !f.categoryCode : true)) }))
+    setForm(f => ({ ...f, ...next }))
     setReadKeys(filled)
     if (filled.has('gstin') || filled.has('taxable')) setShowGst(true)
   }
@@ -190,7 +221,7 @@ export default function AddExpensePage() {
   function removeReceipt() {
     if (receipt?.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(receipt.previewUrl)
     setReceipt(null)
-    setReadKeys(new Set())
+    clearReading()
   }
 
   async function save(addAnother: boolean) {
@@ -286,7 +317,7 @@ export default function AddExpensePage() {
                 onDragOver={e => { e.preventDefault(); setDragOver(true) }}
                 onDragLeave={() => setDragOver(false)}
                 onDrop={e => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files?.[0]; if (f) onFile(f) }}
-                style={{ ...s.drop, ...(dragOver ? { borderColor: '#fff', background: 'rgba(255,255,255,0.08)' } : {}) }}
+                style={{ ...s.drop, ...(dragOver ? { border: '2px dashed #fff',background: 'rgba(255,255,255,0.08)' } : {}) }}
               >
                 <span aria-hidden="true" style={s.dropIcon}>
                   <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4M7 9l5-5 5 5" /><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>
@@ -313,13 +344,7 @@ export default function AddExpensePage() {
           {receipt && (
             <>
               <div style={s.previewBox}>
-                {receipt.contentType === 'application/pdf' || (receipt.previewUrl && !receipt.previewUrl.startsWith('blob:') && !receipt.contentType)
-                  ? <object data={receipt.previewUrl ?? undefined} type="application/pdf" aria-label="The receipt" style={{ width: '100%', height: 420, border: 0, borderRadius: 6, background: '#fff' }}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={receipt.previewUrl ?? undefined} alt="The receipt" style={s.previewImg} />
-                    </object>
-                  // eslint-disable-next-line @next/next/no-img-element
-                  : <img src={receipt.previewUrl ?? undefined} alt="The receipt" style={s.previewImg} />}
+                {receipt.previewUrl && <ReceiptPreview key={receipt.previewUrl} src={receipt.previewUrl}type={receipt.contentType || undefined} maxHeight={460} />}
               </div>
               {(receipt.reading || receipt.uploading) && <div role="status" style={s.readNote}>{receipt.reading ? `${receipt.step}…` : 'Uploading…'}</div>}
               {receipt.error && <div role="alert" style={s.badNote}>{receipt.error}</div>}
@@ -340,7 +365,7 @@ export default function AddExpensePage() {
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <span style={s.sectionLabel}>Category</span>
-              {readKeys.has('category') && suggested && <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--color-info-fg)' }}>suggested from “{suggested}”</span>}
+              {readKeys.has('category') && suggested && <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--color-info-fg)' }}>suggested from {suggested === 'the receipt' ? suggested : `“${suggested}”`}</span>}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} role="radiogroup" aria-label="Category">
               {data.categories.map(c => {
@@ -538,7 +563,6 @@ const s = {
   guide: { borderRadius: 12, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', padding: '14px 16px', display: 'flex', flexDirection: 'column' as const, gap: 10 },
   noReceiptBox: { borderRadius: 12, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', padding: 16, display: 'flex', flexDirection: 'column' as const, gap: 10, alignItems: 'flex-start' },
   previewBox: { background: 'radial-gradient(circle at 50% 40%, #1A2563 0%, #0B1440 70%)', borderRadius: 12, padding: 14, display: 'flex', justifyContent: 'center' },
-  previewImg: { maxWidth: '100%', maxHeight: 460, objectFit: 'contain' as const, borderRadius: 4, background: '#fff' },
   readNote: { padding: '10px 12px', borderRadius: 10, background: 'rgba(61,107,255,0.16)', fontSize: 12.5, color: '#DCE4FF', lineHeight: 1.45 },
   badNote: { padding: '10px 12px', borderRadius: 10, background: 'rgba(255,107,107,0.16)', fontSize: 12.5, color: '#FFD0D0', lineHeight: 1.45 },
   check: { display: 'flex', alignItems: 'center', gap: 7, minHeight: 32, padding: '0 10px', borderRadius: 9, background: 'rgba(124,240,194,0.12)', color: '#9FF5D2', fontSize: 12, fontWeight: 600 },
@@ -548,7 +572,7 @@ const s = {
   underline: { alignSelf: 'center', background: 'none', border: 0, padding: 0, font: 'inherit', fontSize: 12.5, color: '#A9BDFF', textDecoration: 'underline', cursor: 'pointer' },
   sectionLabel: { fontSize: 12, fontWeight: 700, color: 'var(--color-body)', letterSpacing: 0.3, textTransform: 'uppercase' as const },
   catChip: { display: 'inline-flex', alignItems: 'center', gap: 4, height: 34, padding: '0 12px 0 6px', borderRadius: 999, font: 'inherit', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', border: '1px solid var(--color-line-strong)', background: '#fff', color: 'var(--color-body)' },
-  catChipOn: { borderColor: 'var(--color-rail)', background: 'var(--color-rail)', color: '#fff' },
+  catChipOn: { border: '1px solid var(--color-rail)',background: 'var(--color-rail)', color: '#fff' },
   grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 },
   grid3: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginTop: 14 },
   field: { display: 'flex', flexDirection: 'column' as const, gap: 6, minWidth: 0 },

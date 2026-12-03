@@ -207,6 +207,22 @@ describe('dates', () => {
     expect(fillable(r.date)).toBe(false)
     expect(r.warnings.map(w => w.code)).toContain('date_conflict')
   })
+
+  // A food app's order summary: the order time is the bill's date, and the
+  // "w.e.f." dates in its terms are not dates on the bill at all.
+  it("reads an app's order time and ignores the w.e.f. dates in its terms", () => {
+    const r = pdf(`Zomato Food Order: Summary and Receipt
+Order ID: 1234567890
+Order Time: 24 November 2026, 06:24 PM
+Restaurant Name: Corner Cafe
+Paneer Wrap 1 ₹250 ₹250
+Total ₹250
+1. W.e.f. 1 January 2022, for items ordered where the platform raises a tax invoice
+2. The delivery charges are collected on behalf of the delivery partner. W.e.f. 22nd
+September 2025, for delivery charges collected on behalf of partners`, { today: '2026-12-03' })
+    expect(filled(r)).toMatchObject({ merchant: 'Zomato', date: '2026-11-24', total: 25000 })
+    expect(r.warnings.map(w => w.code)).not.toContain('date_conflict')
+  })
 })
 
 describe('GSTINs', () => {

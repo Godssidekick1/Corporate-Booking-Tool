@@ -279,9 +279,15 @@ function dateHits(input: ReceiptInput, today: string): DateHit[] {
   const thisYear = Number(today.slice(0, 4))
   input.lines.forEach((line, i) => {
     const text = lower(line.text)
+    // "W.e.f. 1 January 2022": the date a term or a price took effect, printed in
+    // an app's terms and conditions. Never the date of this bill, and counting
+    // it would clash with the real date and leave the field blank.
+    if (/\bw\.?\s*e\.?\s*f\b|with\s*effect\s*from|effective\s*(from|date)/.test(text)) return
     const weight = /due|print|travel|journey|depart|arriv|valid|expir|birth|dob|check\s*-?\s*(in|out)|deliver|from\s*date|to\s*date|period/.test(text)
       ? 0.3
-      : /(invoice|bill|receipt|txn|transaction|order|trip)\s*(date|dt)|\bdated?\b|\bdt\b/.test(text)
+      // "Order Time: 24 November 2026, 06:24 PM" (food and shopping apps) and
+      // "Ordered on" / "Placed on" label the bill's date as surely as "Bill date".
+      : /(invoice|bill|receipt|txn|transaction|order|trip)\s*(date|dt)|order\s*(time|placed)|(ordered|placed)\s*on\b|\bdated?\b|\bdt\b/.test(text)
         ? 1
         : 0.75
     const factor = lineFactor(line, input.source)
