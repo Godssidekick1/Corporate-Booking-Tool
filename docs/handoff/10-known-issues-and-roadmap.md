@@ -1,0 +1,84 @@
+# 10 · Known issues and roadmap
+
+Sources: [docs/go-live-checklist.md](../go-live-checklist.md),
+[docs/future-changes.md](../future-changes.md),
+[docs/provider-questions.md](../provider-questions.md), and what was found
+in the code while writing this handbook. Keep those three docs current; this
+page is a summary of them as of 3 December 2026.
+
+## Before production (blocking)
+
+| Item | Owner | Notes |
+|---|---|---|
+| Production Amadeus credentials and the provider's go-live approval | Provider | Plus any certification tests they require |
+| Production SMTP (server, sender, SPF/DKIM) | Amadeus IT | Until then `MAIL_TRANSPORT=log`; invites and resets go to the log |
+| Production server, domain name, TLS certificate | Amadeus IT | Sign-in needs HTTPS |
+| Firewall: TCP 5432 to the database server | Mentor | Port was closed from the office network on 2 Dec 2026 |
+| Switch each environment to the restricted database login, set `DATABASE_CA_CERT` | Us | `npm run db:app-login`; until then RLS is not in force there |
+| Change the server's `postgres` password | Mentor | It was exposed once in a log |
+| Independent security review / penetration test (OWASP Top 10) of sign-in, sessions and tenant separation | Mentor / COO | Agreed gate |
+| Backups and a restore drill | Amadeus IT | |
+| Privacy policy, terms, DPDP Act 2023 check (passport data is stored) | Legal | |
+| GST treatment of refunds confirmed by the TMC's finance team | TMC finance | See `app/lib/refunds/compute.ts` header |
+| Monitoring of `/api/health` with alerts | Us / IT | |
+| Decide: do SMEs sign up by themselves, or does the TMC onboard each one? | COO | |
+
+## Open questions for the flight provider
+
+Each has a working fallback today ([provider-questions.md](../provider-questions.md)):
+special meals per flight; paid meals and baggage on low-cost carriers;
+what `SSRDetails` says after booking; the airline's duplicate-booking rules;
+the full list of `BookingStatus` values; the exact cancel path and every
+`cancelStatus`/`changeRequestStatus`; how a later refund is reported;
+cancelling one passenger of several. Also in the code: whether search's
+`PreferredClass` wants a word or a letter for non-economy (marked
+"unverified against UAT").
+
+## Not built yet
+
+- **Booking emails** for every event (booked for you, approval needed,
+  decided, escalated, fare sent back, cancelled), scheduled report emails.
+- **Hotels and cabs** (stubs; policy fields exist; trip sign-off and reports
+  should include them).
+- **Payment gateway** (if SMEs pay by card; card numbers are never stored).
+- **Deal codes sent to the provider** (no API field today; the desk enters
+  them manually).
+- **Void**, **fare rules shown before booking**, **booking status kept in step
+  with the airline** (GetBookingDetails), **penalty shown before confirming a
+  cancellation**, **cancel from lists** (today only on the booking's page).
+- **Invoice numbers at ticketing**, so a credit note can name its invoice.
+- **Named travel arrangers** (an EA who may book for named people).
+- **A managed project list** per company (today free text on trips).
+- **A maintained airline name list** (the provider calls Air India Express
+  "Air India").
+
+## Technical debt and improvements
+
+| Item | Where | Why it matters |
+|---|---|---|
+| No CI | (none) | Run lint, types and the database-free tests on every push; the full suite where a template exists |
+| The full suite needs a real-data dump | [06](06-testing.md#the-test-database) | A synthetic template seeded like the demo, with snapshots re-recorded once, would let anyone run everything |
+| CSP without a script policy | [next.config.ts](../../next.config.ts) | Needs per-request nonces (every page dynamic) |
+| Coverage rebuild grows with the TMC | [app/lib/coverage](../../app/lib/coverage/) | 2.4 s at 10k clients (budget 5 s); past ~20k rebuild only affected clients |
+| TMC dashboard stats ~0.5 s at 10k clients under RLS | [repositories/dashboard.ts](../../app/lib/repositories/dashboard.ts), tmc stats | The planner treats the query's and the policy's `tmc_id` filters as independent; a maintained counts table would make it constant |
+| Provider session is one shared row | [sessionStore.ts](../../app/lib/amadeus/sessionStore.ts) | Its header still records an open question: is the provider's session safe to share across concurrent bookings? Confirm with the provider |
+| Several requests can log in to the provider at once | [client.ts](../../app/lib/amadeus/client.ts) `getSessionId` | A single shared "login in progress" promise would remove duplicate logins after expiry |
+| Search does its database save before answering | [search/route.ts](../../app/api/book/search/route.ts) | `saveSearchFares` could move into `after()`; measure first |
+| `per_diem_allowance` is a policy field nothing evaluates | [policy/fields.ts](../../app/lib/policy/fields.ts) | Either evaluate it (expenses) or remove it |
+| `seat_selection` tier in the evaluator never fires | [evaluateBooking.ts](../../app/lib/rule-engine/evaluateBooking.ts) | No config field exists; remove if never wired |
+| `hold_auto_issue`, `sbt_ticketing` columns are reserved | [clientGates.ts](../../app/lib/clients/clientGates.ts) | Nothing to gate yet |
+| Receipt reader gaps | [receiptParser.ts](../../app/lib/expenses/receiptParser.ts) | Fill a date several lines agree on; read the restaurant behind a delivery app; suggest "what was it for" from the item; read an unsplit "Taxes" line |
+| `npm run lint` reports 7 errors and 13 warnings (3 Dec 2026) | `(corporate)/dashboard`, `(corporate)/profile`, `book/price/[flightKey]`, `tmc/configurations/approvals` (page and `DirectChain.tsx`), `types.generated.ts` | React's newer hook rules (state set directly inside an effect; a function used before it is declared) and an empty generated interface. The pages work; fix one page at a time and click through it |
+| `schema/baseline.sql` dates from 3 Nov 2026 | [schema/](../../schema/) | Harmless (newer migrations apply on top) but worth `npm run db:baseline` |
+
+Done on 3 December 2026: old copies, zips, stray files, `.env` backups,
+`vercel.json` and the out-of-date `CBT-Architecture.docx` removed from the
+root; `README.md` points to this handbook.
+
+## How to pick what to do next
+
+1. Anything in "Before production" that is ours.
+2. CI, so nothing regresses while the rest is built.
+3. Measure search per stage, then decide on the search speed items.
+4. The provider answers, as they arrive (each one names what changes).
+5. Then features: emails, then hotels.

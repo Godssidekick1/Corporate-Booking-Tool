@@ -78,6 +78,10 @@ const eslintConfig = defineConfig([
     "publish/**",
     // The receipt reader's engine, copied from node_modules (scripts/copy-ocr-assets.mjs).
     "public/ocr/**",
+    // Coding-assistant skills installed with `npx skills add`: third-party
+    // files, kept as published.
+    ".agents/**",
+    ".claude/**",
   ]),
 ]);
 
