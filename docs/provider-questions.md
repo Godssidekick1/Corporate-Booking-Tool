@@ -62,3 +62,25 @@ happened. We have seen `BookingStatus` "Ticketed" and "Failed" (with `Status`
 - What is the full list of `BookingStatus` values (held, cancelled, pending,
   …)? Anything we don't recognise is treated as "unknown": the booking is left
   as it is and the traveller is told not to book again while the desk checks.
+
+## 6. Error codes and status values, for every endpoint
+We see each failure's code and message but not what they mean, and the
+API's internals are not ours to read. On 2026-12-03 a cancellation on UAT
+(reference 29EB1CC7, a flight leaving that evening) was refused, and the
+traveller could only be told "the airline did not confirm".
+
+- Please send the complete error-code list for every Flight endpoint
+  (Search, FareQuote, AddPassengerDetails, Booking, Ticket,
+  GetBookingDetails, CancelBooking, FareRule): each code, its message, and
+  whether retrying can help.
+- Every status value each response can carry: `BookingStatus`,
+  `cancelStatus`, `changeRequestStatus`, and any per-segment status.
+- Specifically for CancelBooking: the code for "too close to departure", and
+  the cutoff (per airline, or the provider's own?); the codes for "already
+  cancelled" and "hold expired / booking not found".
+
+**Until then:** every refusal gets the generic message per step, and the full
+code and message go to the server log (and to TMC staff in the response).
+**Then:** each known code gets its own plain message in
+`app/lib/book/providerErrors.ts`, and a cancel too close to departure is
+warned about before the airline is asked.
