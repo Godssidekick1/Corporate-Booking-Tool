@@ -1,15 +1,16 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import DateInput from '@/app/components/date/DateInput'
 import { useConfirm } from '@/app/components/confirm/ConfirmProvider'
 import { SkeletonForm } from '@/app/components/Skeleton'
-import { CategoryIcon, PAYMENT_LABEL, rupees, type Category, type ExpenseRow } from '@/app/components/expenses/shared'
+import { CategoryIcon, PAYMENT_LABEL, rupees, type AlcoholView, type Category, type ExpenseRow } from '@/app/components/expenses/shared'
 import ReceiptPreview from '@/app/components/expenses/ReceiptPreview'
 import { suggestCategory } from '@/app/lib/expenses/categories'
-import { fillable, type ReceiptReading } from '@/app/lib/expenses/receiptParser'
+import { fillable, type ReceiptLine, type ReceiptReading } from '@/app/lib/expenses/receiptParser'
+import { ALCOHOL_RULE_TEXT, alcoholExcluded, exclusion, exclusionText, findAlcohol, type AlcoholRule } from '@/app/lib/expenses/alcohol'
 import type { QualityReport } from '@/app/lib/expenses/receiptQuality'
 
 // ── /expenses/new (and ?id= to edit) ─────────────────────────────────────────
@@ -20,10 +21,16 @@ import type { QualityReport } from '@/app/lib/expenses/receiptQuality'
 // fields the reader is sure of are filled, each marked, and the employee
 // checks them. The file is uploaded at the same time; the server re-reads its
 // bytes and re-checks everything on save.
+//
+// Alcohol (app/lib/expenses/alcohol.ts): when the employee's band policy
+// doesn't pay it back for this category, the lines found are shown with the
+// reason; those it is sure of come out of the amount (with their VAT and
+// share of service charge), those it isn't sure of are asked about. Saying a
+// line isn't alcohol keeps it in, with a note for finance, who decide.
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface Overview {
-  rules: { receiptRequiredAbove: number; maxAgeDays: number; today: string }
+  rules: { receiptRequiredAbove: number; maxAgeDays: number; today: string; alcohol: AlcoholRule }
   categories: Category[]
   trips: { id: string; name: string }[]
   costCentres: { id: string; code: string; name: string }[]
@@ -68,6 +75,9 @@ const EMPTY: Form = {
 const str = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n))
 const num = (s: string) => (s.trim() === '' ? null : Number(s.replace(/,/g, '')))
 
+// The employee's answer for one alcohol line: null not answered yet.
+type Answer = { alcohol: boolean | null; note: string }
+
 interface ReceiptState {
   previewUrl: string | null
   contentType: string
@@ -78,6 +88,8 @@ interface ReceiptState {
   quality: QualityReport | null
   result: ReceiptReading | null
   error: string | null
+  // The bill's lines as read, for the alcohol check here and on the server.
+  bill: { lines: ReceiptLine[]; source: 'pdf' | 'ocr' } | null
 }
 
 export default function AddExpensePage() {
@@ -96,10 +108,36 @@ export default function AddExpensePage() {
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [answers, setAnswers] = useState<Record<number, Answer>>({})
+  // The bill's total as read (paise), when sure of it: the amount follows it,
+  // less the alcohol, until the employee types their own.
+  const [readTotal, setReadTotal] = useState<number | null>(null)
   // Reading a receipt takes seconds, and the employee may pick a category or
   // type meanwhile: the reading is applied against the form as it is THEN.
   const formRef = useRef(form)
   useEffect(() => { formRef.current = form }, [form])
+
+  // ── Alcohol on the bill ────────────────────────────────────────────────────
+  const bill = receipt?.bill ?? null
+  const finding = useMemo(() => (bill ? findAlcohol(bill.lines, bill.source) : null), [bill])
+  const alcoholRuleNow: AlcoholRule = data?.rules.alcohol ?? 'allowed'
+  const alcoholApplies = alcoholExcluded(alcoholRuleNow, form.categoryCode)
+  // From this reading; or, editing without reading again, as the server found them.
+  const stored = !finding && editing?.alcohol && receipt?.receiptId === editing.receiptId ? editing.alcohol : null
+  const alcoholLines: AlcoholLineView[] = finding
+    ? finding.lines.map(l => ({ line: l.line, name: l.name, amount: l.amount / 100, tier: l.tier, why: l.why, unnamed: !!l.unnamed }))
+    : stored?.lines ?? []
+  const isOut = (l: { line: number; tier: string }) => answers[l.line]?.alcohol === true || (l.tier === 'certain' && answers[l.line]?.alcohol !== false)
+  const taken = finding ? exclusion(finding, new Set(finding.lines.filter(isOut).map(l => l.line))) : null
+  const leftOut = alcoholApplies && taken ? taken.excluded : 0
+  // The amount follows the bill's total less the alcohol, until the employee
+  // types over it.
+  const amountFollows = readKeys.has('amount') && readTotal !== null
+  useEffect(() => {
+    if (!amountFollows || readTotal === null) return
+    const next = String((readTotal - leftOut) / 100)
+    setForm(f => (f.amount === next ? f : { ...f, amount: next }))
+  }, [amountFollows, readTotal, leftOut])
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search)
@@ -125,7 +163,8 @@ export default function AddExpensePage() {
           })
           setShowGst(!!(item.vendorGstin || item.taxableValue))
           if (item.receiptId) {
-            setReceipt({ previewUrl: `/api/expenses/receipts/${item.receiptId}`, contentType: '', receiptId: item.receiptId, uploading: false, reading: false, step: '', quality: null, result: null, error: null })
+            setReceipt({ previewUrl: `/api/expenses/receipts/${item.receiptId}`, contentType: '', receiptId: item.receiptId, uploading: false, reading: false, step: '', quality: null, result: null, error: null, bill: null })
+            if (item.alcohol) setAnswers(Object.fromEntries(item.alcohol.lines.filter(l => l.answer).map(l => [l.line, { alcohol: l.answer === 'alcohol', note: l.note ?? '' }])))
           } else setNoReceipt(true)
         }
       })
@@ -147,6 +186,8 @@ export default function AddExpensePage() {
     formRef.current = { ...formRef.current, ...cleared }
     setReadKeys(new Set())
     setSuggested(null)
+    setAnswers({})
+    setReadTotal(null)
   }
 
   async function onFile(file: File) {
@@ -156,7 +197,7 @@ export default function AddExpensePage() {
     clearReading()
     if (receipt?.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(receipt.previewUrl)
     const previewUrl = URL.createObjectURL(file)
-    setReceipt({ previewUrl, contentType: file.type, receiptId: null, uploading: true, reading: true, step: 'Reading the receipt', quality: null, result: null, error: null })
+    setReceipt({ previewUrl, contentType: file.type, receiptId: null, uploading: true, reading: true, step: 'Reading the receipt', quality: null, result: null, error: null, bill: null })
 
     const { readReceipt, ReceiptFileProblem } = await import('@/app/lib/expenses/readReceipt')
     let quality: QualityReport | null = null
@@ -164,7 +205,7 @@ export default function AddExpensePage() {
       const read = await readReceipt(file, { today: data.rules.today, maxAgeDays: data.rules.maxAgeDays }, step => setReceipt(r => (r ? { ...r, step } : r)))
       quality = read.quality
       applyReading(read.reading, read.lines.map(l => l.text).join('\n'))
-      setReceipt(r => (r ? { ...r, reading: false, quality: read.quality, result: read.reading } : r))
+      setReceipt(r => (r ? { ...r, reading: false, quality: read.quality, result: read.reading, bill: { lines: read.lines, source: read.source } } : r))
     } catch (e) {
       const msg = e instanceof ReceiptFileProblem ? e.message : "The receipt couldn't be read here. Type the details yourself; the file is still attached."
       setReceipt(r => (r ? { ...r, reading: false, error: msg } : r))
@@ -190,7 +231,10 @@ export default function AddExpensePage() {
     const put = (field: FieldKey, key: keyof Form, value: string) => { (next as Record<string, string>)[key] = value; filled.add(field) }
     if (fillable(r.merchant)) put('merchant', 'merchant', r.merchant.value)
     if (fillable(r.date)) put('date', 'date', r.date.value)
-    if (fillable(r.total) && (!r.currency || r.currency.value === 'INR')) put('amount', 'amount', String(r.total.value / 100))
+    if (fillable(r.total) && (!r.currency || r.currency.value === 'INR')) {
+      put('amount', 'amount', String(r.total.value / 100))
+      setReadTotal(r.total.value)
+    }
     if (r.currency && r.currency.value !== 'INR') {
       next.originalCurrency = r.currency.value
       if (r.total) next.originalAmount = String(r.total.value / 100)
@@ -236,7 +280,10 @@ export default function AddExpensePage() {
       noReceiptReason: !receipt ? form.noReceiptReason || null : null,
       originalCurrency: form.originalCurrency || null, originalAmount: form.originalCurrency ? num(form.originalAmount) : null,
       billTime: null, stateOnBill: receipt?.result?.stateOnBill ?? null,
-      read: receipt?.result ? readSnapshot(receipt.result, receipt.quality) : null,
+      read: receipt?.result ? readSnapshot(receipt.result, receipt.quality, receipt.bill) : null,
+      alcoholAnswers: alcoholLines
+        .filter(l => answers[l.line] && answers[l.line].alcohol !== null)
+        .map(l => ({ line: l.line, alcohol: answers[l.line].alcohol, note: answers[l.line].alcohol ? null : answers[l.line].note.trim() })),
     }
     try {
       const r = await fetch(editing ? `/api/expenses/${editing.id}` : '/api/expenses', {
@@ -250,6 +297,8 @@ export default function AddExpensePage() {
         setReadKeys(new Set())
         setEditing(null)
         setNoReceipt(false)
+        setAnswers({})
+        setReadTotal(null)
         window.scrollTo({ top: 0 })
       } else router.push('/expenses')
     } catch (e) {
@@ -285,7 +334,13 @@ export default function AddExpensePage() {
   const amount = num(form.amount) ?? 0
   const needsReceipt = !receipt && amount > data.rules.receiptRequiredAbove
   const busy = !!receipt && (receipt.uploading || receipt.reading)
-  const canSave = !saving && !busy && !!form.categoryCode && !!form.date && amount > 0 && (!receipt || !!receipt.receiptId) && (!needsReceipt || !!form.noReceiptReason.trim())
+  // Every line it isn't sure of answered; every "not alcohol" explained.
+  const alcoholAnswered = !alcoholApplies || alcoholLines.every(l => {
+    const a = answers[l.line]
+    if (l.tier === 'likely' && (a?.alcohol ?? null) === null) return false
+    return a?.alcohol !== false || !!a.note.trim()
+  })
+  const canSave = !saving && !busy && !!form.categoryCode && !!form.date && amount > 0 && (!receipt || !!receipt.receiptId) && (!needsReceipt || !!form.noReceiptReason.trim()) && alcoholAnswered
   const mark = (k: FieldKey) => (readKeys.has(k) ? <span title="Read from the receipt: check it" style={s.readMark}>read</span> : null)
   const readStyle = (k: FieldKey) => (readKeys.has(k) ? s.inputRead : s.input)
 
@@ -405,6 +460,16 @@ export default function AddExpensePage() {
               </select>
             </label>
           </div>
+
+          {alcoholLines.length > 0 && (alcoholApplies || alcoholRuleNow !== 'allowed') && (
+            <AlcoholPanel
+              lines={alcoholLines} answers={answers} applies={alcoholApplies} rule={alcoholRuleNow}
+              summary={taken ? (alcoholApplies && taken.excluded > 0 ? exclusionText(taken) : null) : stored?.summary ?? null}
+              claimable={amountFollows && readTotal !== null ? (readTotal - leftOut) / 100 : null}
+              amountTyped={!amountFollows && readTotal !== null && leftOut > 0 ? (readTotal - leftOut) / 100 : null}
+              onAnswer={(line, a) => setAnswers(prev => ({ ...prev, [line]: a }))}
+            />
+          )}
 
           {form.originalCurrency && (
             <div style={s.grid2}>
@@ -538,16 +603,104 @@ function QualityChecks({ q, found }: { q: QualityReport; found: ReceiptReading |
   )
 }
 
-// What is kept of the reading for audit: the values and how sure the reader
-// was, never the image or the full text.
-function readSnapshot(r: ReceiptReading, quality: QualityReport | null) {
+// What is kept of the reading: the values and how sure the reader was, and
+// the bill's lines (each with OCR's confidence), which the server reads again
+// for alcohol. The lines are the bill's own text; the image is stored anyway.
+function readSnapshot(r: ReceiptReading, quality: QualityReport | null, bill: ReceiptState['bill']) {
   const f = (x: { value: unknown; confidence: number } | null) => (x ? { value: x.value, confidence: Math.round(x.confidence * 100) / 100 } : null)
   return {
     kind: r.kind, merchant: f(r.merchant), date: f(r.date), total: f(r.total), currency: f(r.currency), gstin: f(r.gstin),
     invoiceNo: f(r.invoiceNo), taxable: f(r.taxable), cgst: f(r.cgst), sgst: f(r.sgst), igst: f(r.igst),
     warnings: r.warnings.map(w => w.code), checks: r.checks.map(c => ({ code: c.code, ok: c.ok })),
     quality: quality ? { cutOff: quality.cutOff, sharp: quality.sharp, tooDark: quality.tooDark, glare: quality.glare, lowResolution: quality.lowResolution } : null,
+    source: bill?.source ?? null,
+    lines: bill ? bill.lines.slice(0, 150).map(l => ({ text: l.text.slice(0, 120), ...(l.confidence === undefined ? {} : { confidence: Math.round(l.confidence) }) })) : null,
   }
+}
+
+type AlcoholLineView = Pick<AlcoholView['lines'][number], 'line' | 'name' | 'amount' | 'tier' | 'why' | 'unnamed'>
+
+// The alcohol found on the bill: what came out and why, and the question for
+// each line it isn't sure of. "This isn't alcohol" keeps a line in, with a
+// note for finance.
+function AlcoholPanel({ lines, answers, applies, rule, summary, claimable, amountTyped, onAnswer }: {
+  lines: AlcoholLineView[]
+  answers: Record<number, Answer>
+  applies: boolean
+  rule: AlcoholRule
+  summary: string | null
+  claimable: number | null
+  amountTyped: number | null
+  onAnswer: (line: number, a: Answer) => void
+}) {
+  if (!applies) {
+    const total = lines.reduce((t, l) => t + l.amount, 0)
+    return (
+      <div style={s.alcoholBox}>
+        <div style={{ fontWeight: 700 }}>Alcohol on this bill: {rupees(total)}</div>
+        <div style={{ fontSize: 12.5, color: 'var(--color-secondary)' }}>
+          {ALCOHOL_RULE_TEXT[rule]} {rule === 'entertainment_only' ? 'It stays in, as this is client entertainment.' : ''}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <section aria-label="Alcohol on this bill" style={s.alcoholBox}>
+      <div>
+        <div style={{ fontWeight: 700 }}>Alcohol on this bill</div>
+        <div style={{ fontSize: 12.5, color: 'var(--color-secondary)' }}>
+          {ALCOHOL_RULE_TEXT[rule]} It comes out of what you claim, with its tax and its share of the service charge.
+        </div>
+      </div>
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {lines.map(l => {
+          const a = answers[l.line] ?? { alcohol: null, note: '' }
+          const out = a.alcohol === true || (l.tier === 'certain' && a.alcohol !== false)
+          const asking = l.tier === 'likely' && a.alcohol === null
+          return (
+            <li key={l.line} style={{ ...s.alcoholLine, ...(out ? s.alcoholOut : a.alcohol === false ? s.alcoholKept : {}) }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontWeight: 600, textDecoration: out ? 'line-through' : 'none' }}>{l.name}</span>
+                <span style={{ fontWeight: 700, textDecoration: out ? 'line-through' : 'none', whiteSpace: 'nowrap' }}>{rupees(l.amount)}</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--color-secondary)' }}>
+                {out ? 'Left out: ' : asking ? 'Looks like alcohol: ' : a.alcohol === false ? 'Kept in; your approver decides. Found because ' : 'Because '}
+                {l.why.join('; ')}.
+              </div>
+              {asking && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Is it alcohol?</span>
+                  <button type="button" style={s.smallBtn} onClick={() => onAnswer(l.line, { alcohol: true, note: '' })}>Yes, leave it out</button>
+                  <button type="button" style={s.smallBtn} onClick={() => onAnswer(l.line, { alcohol: false, note: '' })}>No</button>
+                </div>
+              )}
+              {!asking && a.alcohol !== false && (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" style={s.linkBtn} onClick={() => onAnswer(l.line, { alcohol: false, note: '' })}>This isn’t alcohol</button>
+                  {l.tier === 'likely' && <button type="button" style={s.linkBtn} onClick={() => onAnswer(l.line, { alcohol: null, note: '' })}>Change answer</button>}
+                </div>
+              )}
+              {a.alcohol === false && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <label style={{ ...s.field, gap: 4 }}>
+                    <span style={s.label}>What was it? Your approver reads this.</span>
+                    <input value={a.note} maxLength={300} onChange={e => onAnswer(l.line, { alcohol: false, note: e.target.value })}
+                      placeholder="e.g. Fresh lime soda, the bill abbreviates it" style={s.input} />
+                  </label>
+                  <button type="button" style={{ ...s.linkBtn, alignSelf: 'flex-start' }} onClick={() => onAnswer(l.line, { alcohol: null, note: '' })}>
+                    {l.tier === 'certain' ? 'Leave it out after all' : 'Change answer'}
+                  </button>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {summary && <div style={{ fontSize: 13, fontWeight: 600 }}>{summary}</div>}
+      {claimable !== null && <div style={{ fontSize: 13 }}>Amount to claim: <b>{rupees(claimable)}</b>, filled in above.</div>}
+      {amountTyped !== null && <div style={{ fontSize: 12.5, color: 'var(--color-warn-fg)' }}>You typed your own amount. Without the alcohol, this bill comes to {rupees(amountTyped)}.</div>}
+    </section>
+  )
 }
 
 const btn = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', height: 42, padding: '0 18px', borderRadius: 8, font: 'inherit', fontSize: 14, fontWeight: 600, cursor: 'pointer' } as const
@@ -587,4 +740,10 @@ const s = {
   dangerBtn: { ...btn, border: '1px solid var(--color-danger-line)', background: '#fff', color: 'var(--color-danger-fg)' },
   alert: { padding: '10px 12px', borderRadius: 10, background: 'var(--color-danger-bg)', color: 'var(--color-danger-fg)', fontSize: 13 },
   off: { opacity: 0.45, cursor: 'not-allowed' },
+  alcoholBox: { border: '1px solid var(--color-line)', borderRadius: 12, padding: '12px 14px', background: '#fffaf3', display: 'flex', flexDirection: 'column' as const, gap: 10 },
+  alcoholLine: { border: '1px solid var(--color-line)', borderRadius: 10, padding: '10px 12px', background: '#fff', display: 'flex', flexDirection: 'column' as const, gap: 6 },
+  alcoholOut: { background: '#fdf2f2', borderColor: 'var(--color-danger-line)' },
+  alcoholKept: { background: '#f5f7ff', borderColor: '#C9D4FF' },
+  smallBtn: { height: 30, padding: '0 12px', border: '1px solid var(--color-line-strong)', borderRadius: 7, background: '#fff', font: 'inherit', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' },
+  linkBtn: { background: 'none', border: 0, padding: 0, font: 'inherit', fontSize: 12.5, color: 'var(--color-rail)', textDecoration: 'underline', cursor: 'pointer' },
 }

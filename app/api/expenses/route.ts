@@ -10,6 +10,8 @@ import { parseItem } from '@/app/lib/expenses/itemInput'
 import { saveItem } from '@/app/lib/expenses/saveItem'
 import { todayIst } from '@/app/lib/expenses/today'
 import { employeeItem } from '@/app/lib/expenses/views'
+import { expenseLimits } from '@/app/lib/expenses/assess'
+import { alcoholRule } from '@/app/lib/expenses/alcohol'
 
 // ── GET /api/expenses ────────────────────────────────────────────────────────
 // Everything the employee's Expenses page needs in one go: their unsubmitted
@@ -28,13 +30,14 @@ export const GET = route(async () => {
   if (!caller.ok) return Response.json({ error: caller.error }, { status: caller.status })
   const me = caller.me
 
-  const [drafts, claims, own, trips, costCentres, isApprover] = await Promise.all([
+  const [drafts, claims, own, trips, costCentres, isApprover, limits] = await Promise.all([
     expenses.drafts(db, me.client_id, me.id),
     expenses.claimsOfEmployee(db, me.client_id, me.id),
     expenses.clientCategories(db, me.client_id),
     expenses.tripsForPicker(db, me.client_id, me.id),
     clients.costCentres(db, me.client_id),
     expenses.isExpenseApprover(db, me.client_id, me.id),
+    expenseLimits(db, me.id),
   ])
 
   const off = new Set(own.filter(c => !c.active).map(c => c.code))
@@ -45,7 +48,11 @@ export const GET = route(async () => {
 
   return Response.json({
     me: { name: me.full_name, canReview: isApprover, canReimburse: canReimburse(me) },
-    rules: { receiptRequiredAbove: Number(me.expense_receipt_required_above), maxAgeDays: me.expense_max_age_days, today: todayIst() },
+    rules: {
+      receiptRequiredAbove: Number(me.expense_receipt_required_above), maxAgeDays: me.expense_max_age_days, today: todayIst(),
+      // Alcohol on a bill, from the employee's band policy (expense_alcohol).
+      alcohol: alcoholRule(limits.expense_alcohol),
+    },
     categories,
     trips: trips.map(t => ({ id: t.id, name: t.name, status: t.status })),
     costCentres,

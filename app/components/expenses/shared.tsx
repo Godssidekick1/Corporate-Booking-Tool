@@ -40,6 +40,19 @@ export interface ExpenseRow {
   warnings: { code: string; message: string }[]
   lineStatus: 'draft' | 'pending' | 'approved' | 'rejected'
   rejectReason: string | null
+  approvedAmount: number | null
+  alcohol: AlcoholView | null
+}
+
+// The alcohol found on a bill (app/lib/expenses/views.ts), amounts in rupees.
+export interface AlcoholView {
+  applies: boolean
+  lines: { line: number; name: string; amount: number; tier: 'certain' | 'likely'; why: string[]; answer: 'alcohol' | 'not_alcohol' | null; note: string | null; unnamed: boolean }[]
+  excluded: number
+  summary: string | null
+  disputed: number
+  allowed: number | null
+  appeal: 'accepted' | 'declined' | null
 }
 
 export interface ClaimRow {

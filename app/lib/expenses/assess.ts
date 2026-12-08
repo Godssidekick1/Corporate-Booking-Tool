@@ -5,6 +5,8 @@ import { hammingHex, SAME_IMAGE_BITS } from './imageHash'
 import { toPaise } from './money'
 import { checkFigures, normaliseInvoiceNo, type CheckResult } from './receiptChecks'
 import { checkExpense, type ExpenseLimits, type PolicyFlag, type Verdict } from './expensePolicy'
+import { alcoholRule, assessAlcohol, type AlcoholAnswer, type AlcoholRecord } from './alcohol'
+import type { ReceiptLine } from './receiptParser'
 import { riskLevel, riskSignals, type FileEvidence, type PriorItem, type RiskSignal } from './riskSignals'
 
 // ── Assessing an expense on the server ───────────────────────────────────────
@@ -36,6 +38,11 @@ export interface ItemFacts {
   // in its address.
   billTime: string | null
   stateOnBill: string | null
+  // The bill's lines as read and the employee's answers about alcohol on it.
+  billLines?: ReceiptLine[] | null
+  billSource?: 'pdf' | 'ocr'
+  alcoholAnswers?: AlcoholAnswer[]
+  foreignBill?: boolean
 }
 
 export interface Assessment {
@@ -44,6 +51,7 @@ export interface Assessment {
   checks: CheckResult[]
   risk: RiskSignal[]
   riskLevel: 'ok' | 'warn' | 'bad'
+  alcohol: AlcoholRecord | null
 }
 
 // The employee's expense limits: numbers only, from their policy group.
@@ -74,7 +82,7 @@ export async function assessItem(db: Queryable, f: ItemFacts, today: string): Pr
   const policy = checkExpense(
     {
       category: f.category, amount: toPaise(f.amount), date: f.date, hasReceipt: f.hasReceipt,
-      noReceiptReason: f.noReceiptReason, sameDay: toPaise(Number(spent.day)), sameMonth: toPaise(Number(spent.month)),
+      noReceiptReason: f.noReceiptReason, sameMonth: toPaise(Number(spent.month)),
     },
     limits,
     { receiptRequiredAbove: toPaise(Number(settings?.expense_receipt_required_above ?? 500)), maxAgeDays: settings?.expense_max_age_days ?? 60, today },
@@ -128,5 +136,16 @@ export async function assessItem(db: Queryable, f: ItemFacts, today: string): Pr
     if (problems.length) risk.push({ code: 'incomplete_receipt', level: 'warn', message: `Incomplete or unclear photo: ${problems.join(', ')}.` })
   }
 
-  return { verdict: policy.verdict, policyFlags: policy.flags, checks, risk, riskLevel: riskLevel(risk) }
+  // Alcohol on the bill, against the band's rule (expense_alcohol): found
+  // again here on the lines read, never taken from the browser's word.
+  const alcohol = f.billLines?.length
+    ? assessAlcohol({
+        lines: f.billLines, source: f.billSource ?? 'ocr', rule: alcoholRule(limits.expense_alcohol), category: f.category,
+        answers: f.alcoholAnswers ?? [], amount: toPaise(f.amount), foreignBill: !!f.foreignBill,
+      })
+    : { record: null, flags: [] }
+  const flags = [...policy.flags, ...alcohol.flags]
+  const verdict: Verdict = flags.some(x => x.verdict === 'red') ? 'red' : flags.length ? 'amber' : 'green'
+
+  return { verdict, policyFlags: flags, checks, risk, riskLevel: riskLevel(risk), alcohol: alcohol.record }
 }

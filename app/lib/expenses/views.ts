@@ -1,5 +1,6 @@
 import type { ExpenseItem } from '@/app/lib/repositories/expenses'
 import type { RiskSignal } from './riskSignals'
+import { exclusionText, type AlcoholRecord } from './alcohol'
 
 // ── What each side sees of an expense ────────────────────────────────────────
 // The employee sees the policy flags and any duplicate warning, so an honest
@@ -26,6 +27,23 @@ export function employeeItem(i: ExpenseItem) {
     policyFlags: policy?.flags ?? [],
     warnings: risk.filter(s => EMPLOYEE_SIGNALS.has(s.code)).map(s => ({ code: s.code, message: s.message })),
     lineStatus: i.line_status, rejectReason: i.reject_reason,
+    approvedAmount: num(i.approved_amount),
+    alcohol: alcoholView(i.alcohol as AlcoholRecord | null),
+  }
+}
+
+// What was found on the bill, in the employee's words: which lines, why, what
+// came out, their answers, and the approver's answer to an appeal.
+function alcoholView(a: AlcoholRecord | null) {
+  if (!a) return null
+  return {
+    applies: a.applies,
+    lines: a.lines.map(l => ({ line: l.line, name: l.name, amount: l.amount / 100, tier: l.tier, why: l.why, answer: l.answer, note: l.note, unnamed: !!l.unnamed })),
+    excluded: a.taken.excluded / 100,
+    summary: a.applies && a.taken.excluded > 0 ? exclusionText(a.taken) : null,
+    disputed: a.disputed.excluded / 100,
+    allowed: a.allowed === null ? null : a.allowed / 100,
+    appeal: a.decision?.appeal ?? null,
   }
 }
 
@@ -37,6 +55,9 @@ export function reviewerItem(i: ExpenseItem) {
     read: i.read,
     checks: (i.policy_flags as { checks?: unknown[] } | null)?.checks ?? [],
     risk: i.risk,
+    // What the approver would take off to leave out all the alcohol (appeals
+    // turned down included), in rupees: 0 when nothing.
+    alcoholCut: ((i.alcohol as AlcoholRecord | null)?.cut ?? 0) / 100,
   }
 }
 

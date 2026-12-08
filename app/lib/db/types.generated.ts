@@ -3,7 +3,7 @@
 // Written by scripts/generate-db-types.mjs from the live database schema.
 // Re-run after any schema change:  node scripts/generate-db-types.mjs
 //
-// 64 tables, 0 view(s), 726 columns.
+// 64 tables, 0 view(s), 728 columns.
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
 
@@ -621,6 +621,8 @@ export interface Tables {
     reject_reason: string | null
     created_at: string
     updated_at: string
+    alcohol: Json | null
+    approved_amount: number | null
   }
   expense_receipts: {
     id: string

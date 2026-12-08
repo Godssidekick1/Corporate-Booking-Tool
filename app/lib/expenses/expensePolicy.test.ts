@@ -5,7 +5,7 @@ import { ALL_FIELDS } from '@/app/lib/policy/fields'
 
 const company = { receiptRequiredAbove: 50000, maxAgeDays: 60, today: '2026-11-27' }
 const meal = (over: Partial<ExpenseToCheck> = {}): ExpenseToCheck => ({
-  category: 'entertainment', amount: 128400, date: '2026-11-23', hasReceipt: true, sameDay: 0, sameMonth: 0, ...over,
+  category: 'entertainment', amount: 128400, date: '2026-11-23', hasReceipt: true, sameMonth: 0, ...over,
 })
 
 describe('expense policy', () => {
@@ -22,10 +22,14 @@ describe('expense policy', () => {
     expect(checkExpense(meal(), { expense_entertainment_item: 1000 }, company).verdict).toBe('red')
   })
 
-  it('counts the day and month limits with the other expenses', () => {
-    const limits = { expense_conveyance_day: 1500 }
-    expect(checkExpense(meal({ category: 'conveyance', amount: 41200, sameDay: 120000 }), limits, company).flags[0]).toMatchObject({ code: 'over_day', verdict: 'red' })
-    expect(checkExpense(meal({ category: 'conveyance', amount: 41200, sameDay: 50000 }), limits, company).verdict).toBe('green')
+  it('counts the month limit with the other expenses', () => {
+    const limits = { expense_conveyance_month: 1500 }
+    expect(checkExpense(meal({ category: 'conveyance', amount: 41200, sameMonth: 120000 }), limits, company).flags[0]).toMatchObject({ code: 'over_month', verdict: 'red' })
+    expect(checkExpense(meal({ category: 'conveyance', amount: 41200, sameMonth: 50000 }), limits, company).verdict).toBe('green')
+  })
+
+  it('no longer reads a per-day limit saved before', () => {
+    expect(checkExpense(meal({ category: 'conveyance', amount: 41200 }), { expense_conveyance_day: 100 }, company).verdict).toBe('green')
   })
 
   it("asks for a receipt above the group's limit, else the company's", () => {
@@ -46,7 +50,7 @@ describe('expense policy', () => {
 
   it('has a policy field for every limit key it reads', () => {
     const keys = new Set(ALL_FIELDS.map(f => f.key))
-    for (const k of ['expense_grace', 'expense_grace_unit', 'expense_receipt_above', 'expense_meals_item', 'expense_conveyance_day', 'expense_other_month']) {
+    for (const k of ['expense_grace', 'expense_grace_unit', 'expense_receipt_above', 'expense_meals_item', 'expense_conveyance_month', 'expense_other_month']) {
       expect(keys.has(k), k).toBe(true)
     }
   })

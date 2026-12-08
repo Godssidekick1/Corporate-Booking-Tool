@@ -36,6 +36,19 @@ describe('expense input', () => {
 
   it("keeps the reader's snapshot only when it is small", () => {
     expect(parseItem({ ...base, read: { total: 1 } }, today)).toMatchObject({ ok: true, item: { read: { total: 1 } } })
-    expect(parseItem({ ...base, read: { blob: 'x'.repeat(30_000) } }, today)).toMatchObject({ ok: true, item: { read: null } })
+    expect(parseItem({ ...base, read: { blob: 'x'.repeat(45_000) } }, today)).toMatchObject({ ok: true, item: { read: null } })
+  })
+
+  it("keeps the bill's lines for the alcohol check, and the employee's answers", () => {
+    const read = { source: 'pdf', lines: [{ text: 'Kingfisher 650ml 450.00', confidence: 91 }, { text: 'Total 450.00' }] }
+    const r = parseItem({ ...base, read, alcoholAnswers: [{ line: 0, alcohol: false, note: 'Fresh lime soda' }] }, today)
+    expect(r).toMatchObject({
+      ok: true,
+      item: { billSource: 'pdf', billLines: [{ text: 'Kingfisher 650ml 450.00', confidence: 91 }, { text: 'Total 450.00' }], alcoholAnswers: [{ line: 0, alcohol: false, note: 'Fresh lime soda' }] },
+    })
+    // "Not alcohol" needs a note: finance reads it.
+    expect(parseItem({ ...base, read, alcoholAnswers: [{ line: 0, alcohol: false }] }, today).ok).toBe(false)
+    // Lines out of shape are not used for the check.
+    expect(parseItem({ ...base, read: { lines: [{ text: 'x'.repeat(200) }] } }, today)).toMatchObject({ ok: true, item: { billLines: null } })
   })
 })

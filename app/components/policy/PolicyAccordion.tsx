@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react'
 import { CATEGORIES, formatFieldValue, type CategoryDef, type FieldDef } from '@/app/lib/policy/fields'
 import FieldForm from './FieldForm'
+import type { LimitProblem } from '@/app/lib/policy/checkLimits'
 import ListFields from './ListFields'
 
 // ── A policy group's limits, one section at a time ───────────────────────────
@@ -10,6 +11,8 @@ import ListFields from './ListFields'
 // at a time, Fares first. A folded section says how many limits it sets and
 // the first few of them. The TMC's editor and the company admin's read-only
 // view are this same component; readOnly turns the inputs into text.
+// problems (the editor's checkLimits): each shown in its section under the
+// fields, its fields outlined, and a folded section says it needs a fix.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type CellVal = number | boolean | string[] | null
@@ -46,15 +49,19 @@ interface Props {
   onNumeric?: (field: FieldDef, raw: string) => void
   // Anything a section needs below its fields (the TMC's override note).
   extra?: (category: CategoryDef) => ReactNode
+  problems?: LimitProblem[]
 }
 
-export default function PolicyAccordion({ grid, readOnly = false, onChange, onNumeric, extra }: Props) {
+export default function PolicyAccordion({ grid, readOnly = false, onChange, onNumeric, extra, problems = [] }: Props) {
   const [open, setOpen] = useState<string | null>('flight')
+  const errorKeys = new Set(problems.flatMap(p => p.keys))
   return (
     <div style={s.categories}>
       {CATEGORIES.map((cat, ci) => {
         const isOpen = open === cat.id
         const { set, total } = countSetFields(grid, cat)
+        const keys = new Set(cat.fields.map(f => f.key))
+        const mine = problems.filter(p => p.keys.some(k => keys.has(k)))
         return (
           <div key={cat.id} style={{ ...s.block, marginTop: ci === 0 ? 0 : 12 }}>
             <button type="button" onClick={() => setOpen(isOpen ? null : cat.id)} aria-expanded={isOpen}
@@ -67,6 +74,7 @@ export default function PolicyAccordion({ grid, readOnly = false, onChange, onNu
                     {readOnly ? `${set} ${set === 1 ? 'limit' : 'limits'} set` : `${set} / ${total} set`}
                   </span>
                 )}
+                {mine.length > 0 && <span style={s.fixChip}>Needs a fix</span>}
               </div>
               {!isOpen && <span style={{ ...s.summary, color: cat.textColor }}>{sectionSummary(grid, cat)}</span>}
               <span aria-hidden="true" style={{ ...s.chevron, color: cat.textColor, transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>▾</span>
@@ -82,7 +90,12 @@ export default function PolicyAccordion({ grid, readOnly = false, onChange, onNu
                     onChange={onChange}
                   />
                 ) : (
-                  <FieldForm fields={cat.fields} values={grid} readOnly={readOnly} onChange={onChange} onNumeric={onNumeric} />
+                  <FieldForm fields={cat.fields} values={grid} readOnly={readOnly} onChange={onChange} onNumeric={onNumeric} errorKeys={errorKeys} />
+                )}
+                {mine.length > 0 && (
+                  <div role="alert" style={s.problems}>
+                    {mine.map(p => <div key={p.message}>{p.message}</div>)}
+                  </div>
                 )}
                 {extra?.(cat)}
               </div>
@@ -106,4 +119,6 @@ const s: Record<string, React.CSSProperties> = {
   summary: { flex: 1, minWidth: 0, margin: '0 12px', fontSize: 12, opacity: 0.85, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'right' },
   desc: { fontSize: 12, color: '#6B7280', margin: '10px 16px 0', lineHeight: 1.5 },
   inner: { display: 'flex', flexDirection: 'column', gap: 4 },
+  fixChip: { fontSize: 10, fontWeight: 700, color: '#B91C1C', background: '#FEE2E2', border: '1px solid #FCA5A5', borderRadius: 4, padding: '2px 7px' },
+  problems: { margin: '0 16px 12px', padding: '10px 12px', borderRadius: 8, background: '#FEF2F2', border: '1px solid #FCA5A5', color: '#991B1B', fontSize: 12.5, lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 6 },
 }
