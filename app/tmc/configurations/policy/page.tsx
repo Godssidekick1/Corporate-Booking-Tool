@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { SkeletonForm, SkeletonLines } from '@/app/components/Skeleton'
 import SearchableSelect from '@/app/components/SearchableSelect'
 import { useLookup, clientOption } from '@/app/hooks/useLookup'
 import Tabs, { useUrlTab } from '@/app/components/Tabs'
 import { ALL_FIELDS, type FieldDef } from '@/app/lib/policy/fields'
+import { checkLimits } from '@/app/lib/policy/checkLimits'
 import PolicyAccordion, { type CellVal, type Grid } from '@/app/components/policy/PolicyAccordion'
 import { useConfirm } from '@/app/components/confirm/ConfirmProvider'
 
@@ -197,6 +198,10 @@ export default function TmcPolicyPage() {
   const [selectedGroupId, setSelectedGroupId] = useState('')
 
   const [grid, setGrid] = useState<Grid>({})
+  // Limits that can't all hold (₹10,000 per expense with ₹200 a month): shown
+  // in their sections, and the save waits until they are fixed. The save
+  // route refuses them too.
+  const problems = useMemo(() => checkLimits(grid), [grid])
   const [version, setVersion] = useState(0)
   // (The accordion keeps which section is open: PolicyAccordion.)
   // folds the one before; the folded headers say what each one holds.
@@ -410,6 +415,7 @@ export default function TmcPolicyPage() {
     try {
       const rules = gridToRules(grid)
       if (rules.length === 0) { setError('Set at least one value before saving.'); return }
+      if (problems.length) { setError(problems[0].message); return }
       const d = await fetch('/api/tmc/policy-rules', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ policyGroupId: selectedGroupId, rules }),
@@ -631,14 +637,16 @@ export default function TmcPolicyPage() {
                   </p>
                 </div>
                 <div style={s.rulesActions}>
-                  {dirty && <span style={s.unsavedBadge}>Unsaved changes</span>}
+                  {problems.length > 0
+                    ? <span style={s.problemNote}>Fix {problems.length === 1 ? 'the limit' : `${problems.length} limits`} marked in red to save.</span>
+                    : dirty && <span style={s.unsavedBadge}>Unsaved changes</span>}
                   <button
                     onClick={handleSaveRules}
-                    disabled={saving || loadingRules || !dirty}
+                    disabled={saving || loadingRules || !dirty || problems.length > 0}
                     style={{
                       ...s.primaryBtn,
-                      opacity: saving || loadingRules || !dirty ? 0.5 : 1,
-                      cursor: saving || loadingRules || !dirty ? 'not-allowed' : 'pointer',
+                      opacity: saving || loadingRules || !dirty || problems.length > 0 ? 0.5 : 1,
+                      cursor: saving || loadingRules || !dirty || problems.length > 0 ? 'not-allowed' : 'pointer',
                     }}
                   >
                     {saving ? 'Saving…' : 'Save rules →'}
@@ -690,14 +698,18 @@ export default function TmcPolicyPage() {
                   grid={grid}
                   onChange={(key, v) => handleCellChange(key, v)}
                   onNumeric={handleNumericInputChange}
+                  problems={problems}
                   extra={cat => cat.id === 'booking_rights' && <OverrideNote overrides={overrides} groupValue={grid['within_policy_approval']} />}
                 />
               )}
 
               {dirty && (
                 <div style={s.stickyBar}>
-                  <span style={s.stickyBarText}>You have unsaved changes.</span>
-                  <button onClick={handleSaveRules} disabled={saving} style={s.stickyBarBtn}>
+                  <span style={s.stickyBarText}>
+                    {problems.length > 0 ? 'Fix the limits marked in red to save.' : 'You have unsaved changes.'}
+                  </span>
+                  <button onClick={handleSaveRules} disabled={saving || problems.length > 0}
+                    style={{ ...s.stickyBarBtn, ...(problems.length > 0 ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}>
                     {saving ? 'Saving…' : 'Save rules →'}
                   </button>
                 </div>
@@ -880,6 +892,7 @@ const s: Record<string, React.CSSProperties> = {
   rulesTopBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, gap: 16 },
   rulesActions: { display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 },
   unsavedBadge: { fontSize: 11, fontWeight: 500, color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: 4, padding: '3px 8px' },
+  problemNote: { fontSize: 12, fontWeight: 600, color: '#B91C1C' },
 
   overrideNote: { margin: '4px 16px 12px', padding: '10px 12px', fontSize: 12.5, lineHeight: 1.55, color: '#92400E', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 8 },
   overrideDiffers: { fontWeight: 700, textDecoration: 'underline' },

@@ -90,6 +90,14 @@ export const WITHIN_POLICY_OPTIONS: TierOption[] = [
   { label: 'Sent for approval', value: 1 },
 ]
 
+// Whether alcohol on a bill is paid back (app/lib/expenses/alcohol.ts). Not
+// set: reimbursable, as before the setting existed.
+export const ALCOHOL_OPTIONS: TierOption[] = [
+  { label: 'Reimbursable', value: 0 },
+  { label: 'Only for client entertainment', value: 1 },
+  { label: 'Never reimbursed', value: 2 },
+]
+
 // "Any" is 3: no itinerary we are offered has more, so it never fires.
 export const STOP_OPTIONS: TierOption[] = [
   { label: 'Non-stop only', value: 0 },
@@ -211,6 +219,11 @@ export const CATEGORIES: CategoryDef[] = [
   // their own). One section per default category (app/lib/expenses), checked
   // by app/lib/expenses/expensePolicy.ts. A claim is never blocked by a limit:
   // the flag travels to the approver.
+  // Per expense and per month only (user, 2026-12-08): a monthly limit is
+  // what a credit-limit ledger will track, and a daily one only competed with
+  // it. Per-day rules saved before are no longer read, and drop out on the
+  // group's next save. Several bills split to stay under the per-expense
+  // limit are flagged by the duplicate checks (split_bill).
   {
     id: 'expense', label: 'Expenses: general', color: '#FFF7ED', textColor: '#7C2D12',
     description: 'Over a limit but within the grace: needs approval. Beyond it: out of policy. A claim is never blocked.',
@@ -221,19 +234,37 @@ export const CATEGORIES: CategoryDef[] = [
         inlineWith: 'expense_grace' },
       { key: 'expense_receipt_above',  label: 'Receipt needed above', unit: '₹',      kind: 'numeric', travelType: 'expense',
         help: "Empty: the company's own receipt limit. 0: every expense needs a receipt." },
+      { key: 'expense_alcohol',        label: 'Alcohol on a bill',                    kind: 'tier',    travelType: 'expense', options: ALCOHOL_OPTIONS,
+        help: 'When not reimbursed, the receipt reader takes the alcohol, its VAT and its share of service charge out of the claim. Empty: reimbursable.' },
     ],
   },
   ...EXPENSE_CATEGORIES.map((c): CategoryDef => ({
     id: `expense_${c.code}`, label: `Expenses: ${c.name}`, color: '#FFF7ED', textColor: '#7C2D12', description: c.hint,
     fields: [
       { key: `expense_${c.code}_item`,  label: 'Per expense', unit: '₹', kind: 'numeric', travelType: 'expense', help: 'Empty: no limit.' },
-      { key: `expense_${c.code}_day`,   label: 'Per day',     unit: '₹', kind: 'numeric', travelType: 'expense' },
       { key: `expense_${c.code}_month`, label: 'Per month',   unit: '₹', kind: 'numeric', travelType: 'expense' },
     ],
   })),
 ]
 
 export const ALL_FIELDS: FieldDef[] = CATEGORIES.flatMap(c => c.fields)
+
+// ── Limits that must sit in order ────────────────────────────────────────────
+// Smallest first. Among the ones a group sets, each must be at most the next:
+// a per-expense limit above the per-month one could never be used, since one
+// such expense already breaks the month. Only pairs that are impossible the
+// other way round belong here; pairs that are merely unusual (a higher rate in
+// an "other" city, a better cabin on short flights) do not.
+// Checked by app/lib/policy/checkLimits.ts, in the editor and on save.
+export interface LimitOrder {
+  section: string
+  keys: string[]
+}
+
+export const LIMIT_ORDER: LimitOrder[] = EXPENSE_CATEGORIES.map(c => ({
+  section: `Expenses: ${c.name}`,
+  keys: [`expense_${c.code}_item`, `expense_${c.code}_month`],
+}))
 
 export const FIELD_BY_KEY: Record<string, FieldDef> =
   Object.fromEntries(ALL_FIELDS.map(f => [f.key, f]))

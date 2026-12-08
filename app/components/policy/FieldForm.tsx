@@ -17,6 +17,8 @@ import { formatFieldValue, type FieldDef } from '@/app/lib/policy/fields'
 //
 // readOnly: the same rows with each value as text (the company admin's view:
 // the TMC owns policy). Not set reads "No limit" or "Not set".
+// errorKeys: fields outlined in red, those a problem from checkLimits names
+// (the section says what is wrong).
 // ─────────────────────────────────────────────────────────────────────────────
 
 type Value = number | boolean | string[] | null | undefined
@@ -27,6 +29,7 @@ interface Props {
   onChange?: (key: string, value: number | boolean | null) => void
   onNumeric?: (field: FieldDef, raw: string) => void
   readOnly?: boolean
+  errorKeys?: ReadonlySet<string>
 }
 
 const noop = () => {}
@@ -44,7 +47,7 @@ function valueText(f: FieldDef, value: Value, unitField: FieldDef | undefined, u
   return f.unit ? `${text} ${f.unit}` : text
 }
 
-export default function FieldForm({ fields, values, onChange = noop, onNumeric = noop, readOnly = false }: Props) {
+export default function FieldForm({ fields, values, onChange = noop, onNumeric = noop, readOnly = false, errorKeys }: Props) {
   const inline = new Map(fields.filter(f => f.inlineWith).map(f => [f.inlineWith!, f]))
   return (
     <div style={s.form}>
@@ -60,7 +63,7 @@ export default function FieldForm({ fields, values, onChange = noop, onNumeric =
             </span>
           ) : (
           <div style={s.control}>
-            <Control field={f} value={values[f.key]} onChange={onChange} onNumeric={onNumeric} />
+            <Control field={f} value={values[f.key]} onChange={onChange} onNumeric={onNumeric} invalid={!!errorKeys?.has(f.key)} />
             {inline.has(f.key) && (
               <Control field={inline.get(f.key)!} value={values[inline.get(f.key)!.key]} onChange={onChange} onNumeric={onNumeric} compact />
             )}
@@ -72,12 +75,13 @@ export default function FieldForm({ fields, values, onChange = noop, onNumeric =
   )
 }
 
-function Control({ field: f, value, onChange, onNumeric, compact = false }: {
+function Control({ field: f, value, onChange, onNumeric, compact = false, invalid = false }: {
   field: FieldDef
   value: Value
   onChange: NonNullable<Props['onChange']>
   onNumeric: NonNullable<Props['onNumeric']>
   compact?: boolean
+  invalid?: boolean
 }) {
   if (f.kind === 'boolean') {
     const on = Boolean(value)
@@ -94,7 +98,7 @@ function Control({ field: f, value, onChange, onNumeric, compact = false }: {
     const current = value === null || value === undefined ? null : Number(value)
     if (options.length <= 4) {
       return (
-        <div style={s.segment} role="group" aria-label={f.label}>
+        <div style={{ ...s.segment, ...(invalid ? s.invalid : {}) }} role="group" aria-label={f.label}>
           {!compact && (
             <button type="button" onClick={() => onChange(f.key, null)} style={{ ...s.segBtn, ...(current === null ? s.segUnset : {}) }}>
               Not set
@@ -113,7 +117,8 @@ function Control({ field: f, value, onChange, onNumeric, compact = false }: {
       <select
         value={current === null ? '' : String(current)}
         onChange={e => onChange(f.key, e.target.value === '' ? null : Number(e.target.value))}
-        style={s.select}
+        style={{ ...s.select, ...(invalid ? s.invalid : {}) }}
+        aria-invalid={invalid || undefined}
       >
         <option value="">Not set</option>
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -126,7 +131,7 @@ function Control({ field: f, value, onChange, onNumeric, compact = false }: {
   const prefix = f.unit === '₹' ? '₹' : null
   const suffix = f.unit && f.unit !== '₹' ? f.unit : null
   return (
-    <div style={s.amount}>
+    <div style={{ ...s.amount, ...(invalid ? s.invalid : {}) }}>
       {prefix && <span style={s.adorn}>{prefix}</span>}
       <input
         type="number" inputMode="decimal"
@@ -136,6 +141,7 @@ function Control({ field: f, value, onChange, onNumeric, compact = false }: {
         min={0}
         step={f.wholeNumber ? 1 : 'any'}
         aria-label={f.label}
+        aria-invalid={invalid || undefined}
         style={s.numInput}
       />
       {suffix && <span style={s.adorn}>{suffix}</span>}
@@ -172,6 +178,7 @@ const s: Record<string, React.CSSProperties> = {
     borderWidth: '0 0 0 1px', borderStyle: 'solid', borderColor: '#E5E7EB', cursor: 'pointer',
   },
 
+  invalid: { border: '1px solid #DC2626', boxShadow: '0 0 0 2px #FEE2E2' },
   segment: { display: 'inline-flex', flexWrap: 'wrap', borderRadius: 8, border: '1px solid #D1D5DB', overflow: 'hidden' },
   segBtn: {
     padding: '7px 12px', fontSize: 12.5, fontWeight: 500, color: '#374151', background: '#fff', cursor: 'pointer',

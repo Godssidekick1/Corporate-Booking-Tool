@@ -5,6 +5,7 @@ import { route } from '@/app/lib/http/handler'
 import { requireTmcPermission } from '@/app/lib/permissions/requireTmcPermission'
 import { NextRequest } from 'next/server'
 import { db } from '@/app/lib/db'
+import { checkLimits, type LimitValue } from '@/app/lib/policy/checkLimits'
 
 // ── GET /api/tmc/policy-rules?groupId=<uuid> ──────────────────────────────
 // The latest version's rules for one policy group. ONE set, not one per rank:
@@ -16,6 +17,10 @@ import { db } from '@/app/lib/db'
 // group covering ranks 1-3 hold three sets of limits free to disagree. Ranks
 // needing different limits are a different group, which is what a policy group
 // was always supposed to mean.
+//
+// Refused with 400 when the set of limits is impossible (per expense above
+// per day, a ₹0 beside other limits, a negative, a 101% grace, a choice that
+// doesn't exist): app/lib/policy/checkLimits.ts, the check the editor runs.
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface RuleInput {
@@ -169,6 +174,14 @@ export const POST = route(async (req: NextRequest) => {
       version: currentVersion + 1,
       updated_by: updatedBy,
     })
+  }
+
+  // The set as a whole: the editor holds the save on these too, but a request
+  // need not come from the editor.
+  const values: Record<string, LimitValue> = Object.fromEntries(newRows.map(r => [r.limit_key, r.limit_value ?? r.limit_bool ?? r.limit_list]))
+  const problems = checkLimits(values)
+  if (problems.length) {
+    return Response.json({ ok: false, error: problems.map(p => p.message).join(' ') }, { status: 400 })
   }
 
   // One statement, so the new version lands whole or not at all.

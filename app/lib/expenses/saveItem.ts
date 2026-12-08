@@ -5,6 +5,7 @@ import { todayIst } from './today'
 import { assessItem } from './assess'
 import { isDefaultCategory } from './categories'
 import type { ParsedItem } from './itemInput'
+import type { AlcoholRecord } from './alcohol'
 
 // ── Saving an expense ────────────────────────────────────────────────────────
 // Shared by add and edit: the references are checked against the database
@@ -43,12 +44,25 @@ export async function saveItem(
     if (!receipt) return fail(422, 'That receipt is not available. Upload it again.')
   }
 
+  // Edited without reading the receipt again: the bill as read last time,
+  // and the employee's answers about alcohol on it, still stand.
+  const sameReceipt = !!existing && !!receipt && existing.receipt_id === receipt.id
+  if (sameReceipt && !p.read && existing.read) {
+    const read = existing.read as { lines?: { text: string; confidence?: number }[]; source?: string }
+    p = { ...p, read: existing.read, billLines: Array.isArray(read.lines) ? read.lines : null, billSource: read.source === 'pdf' ? 'pdf' : 'ocr' }
+  }
+  if (sameReceipt && p.alcoholAnswers.length === 0 && existing.alcohol) {
+    const before = existing.alcohol as unknown as AlcoholRecord
+    p = { ...p, alcoholAnswers: before.lines.filter(l => l.answer).map(l => ({ line: l.line, alcohol: l.answer === 'alcohol', note: l.note })) }
+  }
+
   const assessment = await assessItem(db, {
     itemId: existing?.id ?? null, clientId: me.client_id, employeeId: me.id, category: p.categoryCode, merchant: p.merchant,
     date: p.expenseDate, amount: p.amount, hasReceipt: !!receipt, noReceiptReason: p.noReceiptReason, gstin: p.vendorGstin,
     invoiceNo: p.invoiceNo, taxable: p.taxableValue, cgst: p.cgst, sgst: p.sgst, igst: p.igst, cess: p.cess,
     receipt: receipt ? { id: receipt.id, sha256: receipt.sha256, phash: receipt.phash, evidence: receipt.evidence, quality: receipt.quality } : null,
     billTime: p.billTime, stateOnBill: p.stateOnBill,
+    billLines: receipt ? p.billLines : null, billSource: p.billSource, alcoholAnswers: p.alcoholAnswers, foreignBill: !!p.originalCurrency,
   }, todayIst())
 
   const input: expenses.ItemInput = {
@@ -59,6 +73,7 @@ export async function saveItem(
     noReceiptReason: p.noReceiptReason, read: p.read,
     policyFlags: { verdict: assessment.verdict, flags: assessment.policyFlags, checks: assessment.checks },
     risk: { level: assessment.riskLevel, signals: assessment.risk },
+    alcohol: assessment.alcohol,
   }
 
   if (existing) {

@@ -77,13 +77,13 @@ export type ExpenseItem = Pick<Row<'expense_items'>,
   | 'id' | 'client_id' | 'employee_id' | 'claim_id' | 'receipt_id' | 'category_code' | 'merchant' | 'expense_date'
   | 'amount' | 'original_currency' | 'original_amount' | 'description' | 'payment_mode' | 'trip_id' | 'cost_centre_id'
   | 'billable' | 'vendor_gstin' | 'invoice_no' | 'taxable_value' | 'cgst' | 'sgst' | 'igst' | 'cess'
-  | 'no_receipt_reason' | 'read' | 'policy_flags' | 'risk' | 'line_status' | 'reject_reason' | 'created_at' | 'updated_at'>
+  | 'no_receipt_reason' | 'read' | 'policy_flags' | 'risk' | 'alcohol' | 'approved_amount' | 'line_status' | 'reject_reason' | 'created_at' | 'updated_at'>
 
 const ITEM = sql`
   i.id, i.client_id, i.employee_id, i.claim_id, i.receipt_id, i.category_code, i.merchant, i.expense_date,
   i.amount, i.original_currency, i.original_amount, i.description, i.payment_mode, i.trip_id, i.cost_centre_id,
   i.billable, i.vendor_gstin, i.invoice_no, i.taxable_value, i.cgst, i.sgst, i.igst, i.cess,
-  i.no_receipt_reason, i.read, i.policy_flags, i.risk, i.line_status, i.reject_reason, i.created_at, i.updated_at`
+  i.no_receipt_reason, i.read, i.policy_flags, i.risk, i.alcohol, i.approved_amount, i.line_status, i.reject_reason, i.created_at, i.updated_at`
 
 export interface ItemInput {
   receiptId: string | null
@@ -110,6 +110,7 @@ export interface ItemInput {
   read: unknown
   policyFlags: unknown
   risk: unknown
+  alcohol: unknown
 }
 
 const itemValues = (i: ItemInput) => sql`
@@ -119,7 +120,7 @@ const itemValues = (i: ItemInput) => sql`
   billable = ${i.billable}, vendor_gstin = ${i.vendorGstin}, invoice_no = ${i.invoiceNo}, invoice_no_norm = ${i.invoiceNoNorm},
   taxable_value = ${i.taxableValue}, cgst = ${i.cgst}, sgst = ${i.sgst}, igst = ${i.igst}, cess = ${i.cess},
   no_receipt_reason = ${i.noReceiptReason}, read = ${json(i.read ?? null)}, policy_flags = ${json(i.policyFlags ?? null)},
-  risk = ${json(i.risk ?? null)}`
+  risk = ${json(i.risk ?? null)}, alcohol = ${json(i.alcohol ?? null)}`
 
 export async function createItem(db: Queryable, clientId: string, employeeId: string, i: ItemInput): Promise<ExpenseItem> {
   const { id } = await one<{ id: string }>(db, sql`
@@ -165,14 +166,13 @@ export async function itemsOfClaim(db: Queryable, clientId: string, claimId: str
     order by i.expense_date, i.created_at`)
 }
 
-// What the employee already spent in a category on that day and in that
-// month, for the policy's day and month limits. Rejected lines don't count.
+// What the employee already spent in a category in that month, for the
+// policy's month limit. Rejected lines don't count.
 export async function spentInCategory(
   db: Queryable, clientId: string, employeeId: string, category: string, date: string, excludeId: string | null,
-): Promise<{ day: number; month: number }> {
+): Promise<{ month: number }> {
   return one(db, sql`
-    select coalesce(sum(amount) filter (where expense_date = ${date}::date), 0)::numeric as day,
-           coalesce(sum(amount), 0)::numeric as month
+    select coalesce(sum(amount), 0)::numeric as month
     from expense_items
     where client_id = ${clientId} and employee_id = ${employeeId} and category_code = ${category}
       and line_status <> 'rejected'
@@ -326,7 +326,16 @@ export async function withdraw(db: Queryable, clientId: string, employeeId: stri
 }
 
 // ── Deciding ─────────────────────────────────────────────────────────────────
-export interface LineDecision { itemId: string; approve: boolean; reason: string | null }
+// approvedAmount: less than claimed (finance leaving out the alcohol, say);
+// null approves the line as claimed. appeal: the approver's answer to the
+// employee's "this isn't alcohol", recorded on the line's alcohol finding.
+export interface LineDecision {
+  itemId: string
+  approve: boolean
+  reason: string | null
+  approvedAmount?: number | null
+  appeal?: 'accepted' | 'declined' | null
+}
 
 // Applies finance's line decisions and settles the claim's status and the
 // approved total. A claim with every line rejected is rejected; some, partly
@@ -345,7 +354,11 @@ export async function setLineDecisions(db: Queryable, clientId: string, claimId:
   for (const l of lines) {
     await exec(db, sql`
       update expense_items set line_status = ${l.approve ? 'approved' : 'rejected'},
-        reject_reason = ${l.approve ? null : l.reason}, updated_at = now()
+        reject_reason = ${l.approve && !l.approvedAmount ? null : l.reason},
+        approved_amount = ${l.approve ? l.approvedAmount ?? null : null},
+        alcohol = case when alcohol is null or ${l.appeal ?? null}::text is null then alcohol
+                       else alcohol || jsonb_build_object('decision', jsonb_build_object('appeal', ${l.appeal ?? null}::text, 'at', now())) end,
+        updated_at = now()
       where id = ${l.itemId} and claim_id = ${claimId} and client_id = ${clientId}`)
   }
   return true
@@ -358,7 +371,7 @@ export async function settle(db: Queryable, clientId: string, claimId: string): 
     select count(*) filter (where line_status = 'approved')::int as approved,
            count(*) filter (where line_status = 'rejected')::int as rejected,
            count(*) filter (where line_status = 'pending')::int as pending,
-           coalesce(sum(amount) filter (where line_status = 'approved'), 0)::numeric as total
+           coalesce(sum(coalesce(approved_amount, amount)) filter (where line_status = 'approved'), 0)::numeric as total
     from expense_items where claim_id = ${claimId}`)
   if (t.pending > 0) return null // every line must be decided
   const status = t.approved === 0 ? 'rejected' : t.rejected > 0 ? 'partly_approved' : 'approved'
@@ -455,7 +468,8 @@ export async function approvedLinesToReimburse(db: Queryable, clientId: string):
 }[]> {
   return many(db, sql`
     select c.claim_no, e.full_name as employee_name, e.email as employee_email, i.expense_date, i.category_code,
-           cat.gl_code, i.merchant, i.vendor_gstin, i.invoice_no, i.taxable_value, i.cgst, i.sgst, i.igst, i.cess, i.amount,
+           cat.gl_code, i.merchant, i.vendor_gstin, i.invoice_no, i.taxable_value, i.cgst, i.sgst, i.igst, i.cess,
+           coalesce(i.approved_amount, i.amount) as amount,
            cc.code as cost_centre, i.billable
     from expense_items i
     join expense_claims c on c.id = i.claim_id

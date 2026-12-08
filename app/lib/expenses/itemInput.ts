@@ -1,5 +1,7 @@
 import { readGstin } from '@/app/lib/data/gstin'
 import { normaliseInvoiceNo } from './receiptChecks'
+import type { AlcoholAnswer } from './alcohol'
+import type { ReceiptLine } from './receiptParser'
 
 // ── An expense as the employee sends it ──────────────────────────────────────
 // Pure validation of the add/edit body. Every refusal names the field and what
@@ -36,6 +38,43 @@ export interface ParsedItem {
   read: unknown
   billTime: string | null
   stateOnBill: string | null
+  // The bill's lines as read, for the alcohol check (app/lib/expenses/alcohol),
+  // and the employee's answer for each alcohol line found.
+  billLines: ReceiptLine[] | null
+  billSource: 'pdf' | 'ocr'
+  alcoholAnswers: AlcoholAnswer[]
+}
+
+const MAX_LINES = 150
+const MAX_LINE = 120
+
+// The reader's lines, as kept in the snapshot: each line's text and how sure
+// OCR was of it (so the server rates a line exactly as the browser did),
+// size-capped.
+function billLines(read: unknown): ReceiptLine[] | null {
+  const lines = (read as { lines?: unknown } | null)?.lines
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > MAX_LINES) return null
+  const out: ReceiptLine[] = []
+  for (const l of lines as { text?: unknown; confidence?: unknown }[]) {
+    if (!l || typeof l.text !== 'string' || l.text.length > MAX_LINE) return null
+    const c = typeof l.confidence === 'number' && l.confidence >= 0 && l.confidence <= 100 ? l.confidence : undefined
+    out.push(c === undefined ? { text: l.text } : { text: l.text, confidence: c })
+  }
+  return out
+}
+
+function alcoholAnswers(v: unknown): AlcoholAnswer[] | null {
+  if (v === undefined || v === null) return []
+  if (!Array.isArray(v) || v.length > 60) return null
+  const out: AlcoholAnswer[] = []
+  for (const a of v as Record<string, unknown>[]) {
+    if (!a || !Number.isInteger(a.line) || (a.line as number) < 0 || (a.line as number) >= MAX_LINES || typeof a.alcohol !== 'boolean') return null
+    const note = typeof a.note === 'string' ? a.note.trim().replace(/\s+/g, ' ') : ''
+    if (note.length > 300) return null
+    if (!a.alcohol && !note) return null
+    out.push({ line: a.line as number, alcohol: a.alcohol, note: a.alcohol ? null : note })
+  }
+  return out
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -116,7 +155,10 @@ export function parseItem(body: unknown, today: string): { ok: true; item: Parse
   const billTime = typeof b.billTime === 'string' && /^\d{2}:\d{2}$/.test(b.billTime) ? b.billTime : null
   const stateOnBill = text(b.stateOnBill, 40) ?? null
   // The reader's snapshot: kept for audit, size-capped, never trusted.
-  const read = b.read && typeof b.read === 'object' && JSON.stringify(b.read).length <= 20_000 ? b.read : null
+  const read = b.read && typeof b.read === 'object' && JSON.stringify(b.read).length <= 40_000 ? b.read : null
+  const answers = alcoholAnswers(b.alcoholAnswers)
+  if (answers === null) return fail('Answer each line that looks like alcohol. When one isn’t, say what it was (at most 300 characters).')
+  const source = (read as { source?: unknown } | null)?.source === 'pdf' ? 'pdf' : 'ocr'
 
   return {
     ok: true,
@@ -124,6 +166,7 @@ export function parseItem(body: unknown, today: string): { ok: true; item: Parse
       receiptId, categoryCode, merchant, expenseDate, amount, originalCurrency, originalAmount, description, paymentMode,
       tripId, costCentreId, billable: b.billable === true, vendorGstin, invoiceNo, invoiceNoNorm: normaliseInvoiceNo(invoiceNo),
       ...t, noReceiptReason, read, billTime, stateOnBill: typeof stateOnBill === 'string' ? stateOnBill : null,
+      billLines: billLines(read), billSource: source, alcoholAnswers: answers,
     },
   }
 }

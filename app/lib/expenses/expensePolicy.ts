@@ -1,5 +1,6 @@
 import type { Paise } from './money'
 import { toPaise } from './money'
+import type { AlcoholFlagCode } from './alcohol'
 
 // ── Checking an expense against its policy ───────────────────────────────────
 // The limits come from the employee's policy group (travel_type 'expense',
@@ -27,7 +28,6 @@ export interface ExpenseToCheck {
   noReceiptReason?: string | null
   // The employee's other expenses in the same category, not rejected, for
   // the day and month limits (this one excluded).
-  sameDay: Paise
   sameMonth: Paise
 }
 
@@ -37,7 +37,8 @@ export interface CompanyRules {
   today: string
 }
 
-export type PolicyFlagCode = 'over_item' | 'over_day' | 'over_month' | 'no_receipt' | 'too_old'
+// The alcohol flags come from app/lib/expenses/alcohol.ts, added on the server.
+export type PolicyFlagCode = 'over_item' | 'over_month' | 'no_receipt' | 'too_old' | AlcoholFlagCode
 
 export interface PolicyFlag {
   code: PolicyFlagCode
@@ -62,7 +63,6 @@ export function checkExpense(e: ExpenseToCheck, limits: ExpenseLimits, company: 
   const flags: PolicyFlag[] = []
   const caps: [PolicyFlagCode, string, Paise, string][] = [
     ['over_item', `expense_${e.category}_item`, e.amount, 'per expense'],
-    ['over_day', `expense_${e.category}_day`, e.sameDay + e.amount, 'a day'],
     ['over_month', `expense_${e.category}_month`, e.sameMonth + e.amount, 'a month'],
   ]
   for (const [code, key, spent, per] of caps) {

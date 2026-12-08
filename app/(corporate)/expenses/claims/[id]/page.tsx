@@ -132,9 +132,19 @@ export default function ClaimPage({ params }: { params: Promise<{ id: string }> 
                   {dayLabel(l.expenseDate)} · {PAYMENT_LABEL[l.paymentMode] ?? l.paymentMode}
                   {l.receiptId ? <> · <a href={`/api/expenses/receipts/${l.receiptId}`} target="_blank" rel="noreferrer" style={{ color: 'var(--color-rail)' }}>receipt</a></> : ' · no receipt'}
                 </div>
+                {l.alcohol?.summary && <div style={{ fontSize: 12.5, color: 'var(--color-secondary)', marginTop: 4 }}>Alcohol: {l.alcohol.summary}</div>}
+                {l.alcohol?.lines.some(x => x.answer === 'not_alcohol') && (
+                  <div style={{ fontSize: 12.5, color: 'var(--color-secondary)', marginTop: 4 }}>
+                    Your appeal ({l.alcohol.lines.filter(x => x.answer === 'not_alcohol').map(x => x.name).join(', ')} isn’t alcohol):{' '}
+                    {l.alcohol.appeal === 'accepted' ? 'accepted.' : l.alcohol.appeal === 'declined' ? 'turned down.' : 'waiting for a decision.'}
+                  </div>
+                )}
                 {l.rejectReason && <div style={s.reason}>Finance: “{l.rejectReason}”</div>}
               </div>
-              <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', textDecoration: l.lineStatus === 'rejected' ? 'line-through' : 'none' }}>{rupees(l.amount)}</span>
+              <span style={{ textAlign: 'right' }}>
+                <span style={{ display: 'block', fontWeight: 600, fontVariantNumeric: 'tabular-nums', textDecoration: l.lineStatus === 'rejected' || l.approvedAmount !== null ? 'line-through' : 'none' }}>{rupees(l.amount)}</span>
+                {l.approvedAmount !== null && <span style={{ display: 'block', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{rupees(l.approvedAmount)}</span>}
+              </span>
             </div>
           )
         })}
