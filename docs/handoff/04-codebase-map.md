@@ -64,7 +64,7 @@ fetches its data from `/api/...`.
 | `/reports` | `app/(corporate)/reports` | admin, finance | Six company reports |
 | `/settings/*` | `app/(corporate)/settings` | corporate admin | Company, users, hierarchy, policy (read-only), expenses, integrations |
 | `/book` … | `app/book` | travellers, desk | Booking flow: `flights` (search), `flights/results`, `price/[flightKey]`, `price/round-trip`, `details/[flightKey]` (passengers), `confirm/[bookingId]`, `ticket/[bookingId]`. `hotels` and `cabs` are "coming soon" stubs |
-| `/tmc/dashboard` | `app/tmc/dashboard` | TMC | Stats across clients |
+| `/tmc/dashboard` | `app/tmc/dashboard` | TMC | Stats across clients; "Add client" (`AddClientForm.tsx`, people one by one or from a CSV in `RosterInput.tsx`) |
 | `/tmc/clients`, `/tmc/clients/[id]` | `app/tmc/clients` | TMC | Client list; one client with tabs (Corporate Settings, people, bands, GST, policy groups, approvals, allocations) |
 | `/tmc/book` | `app/tmc/book` | desk | Book or plan trips for travellers |
 | `/tmc/trips/[tripId]` | `app/tmc/trips` | desk | A trip from the desk's side |
@@ -180,6 +180,7 @@ Each folder is a URL under `/api`. The full list with methods is in the
 | [classifyTrip.ts](../../app/lib/rule-engine/classifyTrip.ts) | Domestic or international, from airport codes |
 | bookingRights.ts, policyLists.ts, linkedPolicyGroups.ts, withinPolicyApproval.ts | Personal/guest rights, blocked/preferred airlines, a client's groups, the within-policy switch |
 | [fields.ts](../../app/lib/policy/fields.ts) | The one vocabulary of policy limits, shared by both editors |
+| [checkLimits.ts](../../app/lib/policy/checkLimits.ts) | Refuses impossible or invalid limits, in the editor and on save |
 | [lowestLogicalFare.ts](../../app/lib/policy/lowestLogicalFare.ts) | A cheaper fare within N minutes |
 | [searchFilter.ts](../../app/lib/policy/searchFilter.ts), [searchVerdicts.ts](../../app/lib/policy/searchVerdicts.ts) | Hide forbidden fares; a verdict for every search result |
 | breachText.ts, verdictLabels.ts, fareTypes.ts | How a breach and an outcome read; fare types a policy may allow |
@@ -217,6 +218,7 @@ Each folder is a URL under `/api`. The full list with methods is in the
 | [fileEvidence.ts](../../app/lib/expenses/fileEvidence.ts) | EXIF, PNG text, PDF producer and edits, C2PA (AI) markers |
 | [imageHash.ts](../../app/lib/expenses/imageHash.ts), [inspectUpload.ts](../../app/lib/expenses/inspectUpload.ts) | Perceptual hash; the server's own reading of the uploaded bytes |
 | **[riskSignals.ts](../../app/lib/expenses/riskSignals.ts)** | Duplicates, authenticity, figures, trip context, behaviour |
+| [alcohol.ts](../../app/lib/expenses/alcohol.ts) | Pure: the bill's items, alcohol found by words and VAT, what comes out; run in the browser and again on the server |
 | [assess.ts](../../app/lib/expenses/assess.ts), [expensePolicy.ts](../../app/lib/expenses/expensePolicy.ts), [saveItem.ts](../../app/lib/expenses/saveItem.ts) | Server assessment on save; limits from the policy group |
 | money.ts, categories.ts, itemInput.ts, views.ts, access.ts, today.ts | Paise maths, the nine categories and the category guess, input validation, who sees what |
 

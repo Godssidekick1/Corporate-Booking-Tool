@@ -166,8 +166,14 @@ media". Absence proves nothing; presence is strong. Malformed data yields
   client. The result is stored on the line.
 
 ### Policy ([expensePolicy.ts](../../../app/lib/expenses/expensePolicy.ts))
-Limits are rules in the band's **policy group** (per category: per expense,
-per day, per month; a grace; a "receipt needed above" amount). Same labels as
+Limits are rules in the band's **policy group** (per category: per expense
+and per month; a grace; a "receipt needed above" amount; whether alcohol is
+paid back). There is no per-day limit since 8 December 2026: a monthly limit
+is what a future credit-limit ledger will track, and a daily one only
+competed with it. Older per-day rules are ignored and drop out on the
+group's next save. Bills split to stay under the per-expense limit are
+caught by the `split_bill` signal below. A group's limits are checked
+before they can be saved ([05·4](04-policy-and-approvals.md#limits-that-cannot-be-saved)). Same labels as
 flights: within policy, needs approval (over a limit within grace), out of
 policy (beyond grace, no receipt above the limit, or older than allowed).
 Never a block; the claim takes its worst line.
@@ -192,6 +198,39 @@ few of the 64 bits; different bills by about half
 misses a re-photographed, cropped or re-saved duplicate, which is how
 duplicates are usually made.
 
+### Alcohol on a bill ([alcohol.ts](../../../app/lib/expenses/alcohol.ts))
+
+Added 8 December 2026. The band's policy says whether alcohol is paid back:
+**reimbursable** (the default, so nothing changes until the TMC sets it),
+**only for client entertainment**, or **never** (`expense_alcohol`). When it
+isn't, the alcohol comes out of the claim with its tax.
+
+- **The bill's items.** `readBill` reads the item lines (between the column
+  header and the first total) and the figures below them: subtotal, service
+  charge, discount, GST, VAT, round-off, total. It checks the items add up.
+- **Two kinds of evidence.** *The words*: drink names, Indian brands (also
+  with one letter misread), bar abbreviations ("KF", "OM"), drinks measures
+  ("60 ml", "large peg"), the bar section or a BOT number; words such as
+  "virgin", "mocktail", "beer-battered", "rumali roti" cancel a match.
+  *The tax*: in India alcohol is outside GST and carries state VAT, so a VAT
+  line is alcohol's own tax. The amount it was charged on (VAT ÷ rate) is
+  matched to the one set of items that adds up to it.
+- **Certain or likely.** Both kinds agree: the lines come out, shown crossed
+  out with the reason. One only (or the figures couldn't be checked): the
+  employee is asked "Is it alcohol?". VAT with no item recognisable: the
+  VAT-taxed amount itself is put to them.
+- **What comes out**: the alcohol, less its share of the discount, plus its
+  share of the service charge and its VAT. GST stays (alcohol carries none).
+- **Appeals.** "This isn't alcohol" keeps a line in, with a note the
+  approver reads.
+- **Never trust the browser.** The reading sends the bill's lines; on save
+  the server runs the same `findAlcohol` on them and stores what it found in
+  `expense_items.alcohol`. Flags: alcohol still in the amount (red), an
+  appeal or an unanswered line (amber). The approver always sees the image.
+
+Tested on synthetic bills (23 cases in `alcohol.test.ts`), **not yet measured
+on real bills**: try 20 to 30 before relying on automatic removal.
+
 **Who sees what** ([views.ts](../../../app/lib/expenses/views.ts)): the
 employee sees policy flags and duplicate warnings (so an honest mistake is
 fixed before submitting). **Authenticity signals are finance's only**: showing
@@ -205,12 +244,18 @@ them to the claimant "would only teach how to get past them".
   `submitted`, `approved`, `partly_approved`, `rejected`, `withdrawn`,
   `reimbursed`; line statuses `draft`, `pending`, `approved`, `rejected`
   (a rejection needs a reason).
-- **Routing**: `startApprovalForClaim`, chain category `expense`. The
+- **Routing**: `startApprovalForClaim`, chain category `expense` ("Expense
+  claims"). Usually finance, but the TMC can map anyone to each step. The
   company chooses `every_claim`, `flagged_only` (only claims with a flag or
-  warning) or `not_required`.
+  warning) or `not_required`. A company with approval on but no chain:
+  finance decides.
 - **Review** (`/expense-review/[id]`): the bill always on screen beside what
   was submitted, field by field, differences marked; every signal with its
-  reason; approve or reject **each line**.
+  reason; approve or reject **each line**, or approve it **for less** than
+  claimed with a reason the employee reads (`expense_items.approved_amount`;
+  leaving out the alcohol is offered ready-made). The approver also accepts
+  or turns down an alcohol appeal. Approved totals, the payroll CSV and the
+  reports use `coalesce(approved_amount, amount)`.
 - **Pay back**: finance marks a claim reimbursed with a reference; CSV export
   for payroll and accounts.
 - **Reports**: Expenses, and **GST input tax credit** (approved expenses with

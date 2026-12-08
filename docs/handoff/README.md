@@ -5,9 +5,10 @@ product the app's screens call **TravelDesk by Amadeus**. It is written for
 someone who has used the app a little and has never opened the code. Read it
 in order the first time; after that, use it as a reference.
 
-> **Status (3 December 2026).** About 85,000 lines of TypeScript, 62 pages,
-> 140 API routes, 49 database migrations, 109 test files and 513 commits made
-> between 6 July and 3 December 2026. Branch `policy-master-refactor` on
+> **Status (8 December 2026).** About 81,000 lines of application code in 486
+> files (average 167 lines, half under 105), 62 pages, 140 API routes, 50
+> database migrations, 111 test files (19,000 lines) and 521 commits made
+> between 6 July and 8 December 2026. Branch `policy-master-refactor` on
 > GitHub (`Godssidekick1/Corporate-Booking-Tool`). Not yet in production: see
 > [10 · Known issues and roadmap](10-known-issues-and-roadmap.md).
 >
@@ -60,6 +61,41 @@ node scripts/load-cities.mjs   # the city list (downloads ~10 MB once)
 npm.cmd run demo:seed          # a made-up TMC to click through; sign-ins in demo-logins.txt
 npm.cmd run dev                # http://localhost:3000
 ```
+
+## Your first week, if you have never seen this folder
+
+You do not need to read the whole codebase. Read it the way a request
+travels, one feature at a time.
+
+| Day | Do | Read |
+|---|---|---|
+| 1 | Get it running, then sign in as each demo role (`demo-logins.txt`) and do the main journeys: as an employee, search and book a flight; as their approver, approve it; as the TMC admin, open a client and its policy group; as an employee, add an expense with a receipt and claim it; as finance, review it | [01 · The product](01-the-product.md), [02 · Setup](02-setup-and-running.md) |
+| 2 | Learn the shape: pages call API routes, routes call `app/lib`, only `app/lib/repositories` talks to the database. Open the **bold** files in the map | [03 · Architecture](03-architecture.md), [04 · Codebase map](04-codebase-map.md) |
+| 3 | Follow one request end to end. A good first one: saving an expense. `app/(corporate)/expenses/new/page.tsx` → `app/api/expenses/route.ts` → `app/lib/expenses/saveItem.ts` → `assess.ts` → `app/lib/repositories/expenses.ts` | [05·6 · Expenses](05-features/06-expenses-and-ocr.md) |
+| 4 | Run the checks (types, lint, tests) and make a small change behind them | [06 · Testing](06-testing.md) |
+| 5 | Learn why things are the way they are before changing them | [08 · History and decisions](08-history-and-decisions.md), [10 · Known issues](10-known-issues-and-roadmap.md) |
+
+### Where do I change…?
+
+| To change… | Look in |
+|---|---|
+| A screen | `app/<area>/…/page.tsx`: corporate screens under `app/(corporate)`, the TMC's under `app/tmc`, booking under `app/book`, the operator's under `app/platform` ([04](04-codebase-map.md#app-pages) maps every URL to its folder) |
+| What an API call does | `app/api/<path>/route.ts`. It only reads the request, checks who is calling and calls `app/lib` |
+| A business rule | `app/lib/<feature>/`: policy in `rule-engine` and `policy`, approvals in `approval-engine`, money in `commercials` and `refunds`, expenses in `expenses` |
+| A database query | `app/lib/repositories/<area>.ts`, the only place SQL is written |
+| The database schema | A **new** file in `db/migrations/` (never edit an applied one), then `npm run migrate` and `node scripts/generate-db-types.mjs` |
+| A travel or expense policy setting | [app/lib/policy/fields.ts](../../app/lib/policy/fields.ts); limits that must sit in order go in its `LIMIT_ORDER`, checked by [checkLimits.ts](../../app/lib/policy/checkLimits.ts) |
+| Who may see or do what | `app/lib/permissions`, `app/lib/navigation`, and the `access.ts` of the feature |
+| A call to the flight provider | [app/lib/amadeus/client.ts](../../app/lib/amadeus/client.ts); what users read when it fails: [app/lib/book/providerErrors.ts](../../app/lib/book/providerErrors.ts) |
+| How a receipt is read | `app/lib/expenses/`: `readReceipt.ts` (in the browser), `receiptParser.ts`, `alcohol.ts` |
+| Bringing another database up to date | `npm run db:update-kit -- <date of its dump>`: migrations, a plain-words list of changes, and one script for pgAdmin ([07](07-debugging-and-operations.md#deploying)) |
+
+**Long files.** Most files are short, but 30 are over 500 lines and they are
+the ones you will meet first: the flight details page
+(`app/book/details/[flightKey]/page.tsx`, 2,000 lines), the Amadeus client,
+the employees and clients repositories, the ticket and confirm pages, and
+the forms-of-payment and traveller-profile settings. Read the comment at
+the top, then search for what you need rather than reading top to bottom.
 
 ## How this handbook is organised
 
