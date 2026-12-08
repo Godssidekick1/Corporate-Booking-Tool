@@ -93,8 +93,12 @@ re-register the task from the new folder. **Rollback**: run the old folder's
 `register-task.ps1`; migrations only add, so the old version still runs.
 
 A database restored from an older dump is brought up to date with the kit
-from `npm run db:update-kit -- <since-date>` (migrations plus a plain-words
-explanation of each).
+from `npm run db:update-kit -- <since-date>`: the migrations, a plain-words
+explanation of each, and `apply-in-pgadmin.sql` for someone with pgAdmin
+but no Node. That script skips files the database already records, and
+pgAdmin runs it as **one** transaction: if anything fails, nothing is
+applied, even files the Messages tab called "applied". New dumps are not
+needed for schema changes.
 
 ## Keeping it healthy
 

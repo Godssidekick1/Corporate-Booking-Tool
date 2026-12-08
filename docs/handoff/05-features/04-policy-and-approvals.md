@@ -70,7 +70,20 @@ copies once, which drifted: `cabin_class_short` vs `cabin_class_short_haul`).
 | Who and what | `within_policy_approval`, `personal_trips_allowed`, `guest_bookings_allowed` |
 | Lists | `blocked_airlines`, `preferred_airlines`, `allowed_fare_types` |
 | Hotel, car, general | `max_rate_major_city`, `max_rate_other_city`, `max_hotel_stars`, `breakfast_included`, `max_car_rate_per_day`, `sponsored_transport_allowed`, `per_diem_allowance`, `max_trip_duration` (hotels and cars are not bookable yet; `per_diem` is not evaluated) |
-| Expenses | `expense_grace`(+unit), `expense_receipt_above`, and per category `expense_<code>_item` / `_day` / `_month` |
+| Expenses | `expense_grace`(+unit), `expense_receipt_above`, `expense_alcohol`, and per category `expense_<code>_item` / `_month` (`_day` was removed on 8 Dec 2026) |
+
+### Limits that cannot be saved
+
+[checkLimits.ts](../../../app/lib/policy/checkLimits.ts), since 8 December
+2026, after a TMC saved Expenses › Other as ₹10,000 per expense, ₹0 per day
+and ₹200 per month. It refuses: limits that must rise but don't (per expense
+above per month: `LIMIT_ORDER` in fields.ts), ₹0 beside a non-zero limit
+(₹0 means "nothing in this category", fine for a band only if all are 0),
+negatives, fractions in whole-number fields, a % grace over 100, and a
+choice that doesn't exist. The editor outlines the fields, explains in the
+section and holds Save; the save route (`/api/tmc/policy-rules`) refuses the
+same, since the browser is not the only way in. Only pairs that are
+impossible go in `LIMIT_ORDER`, not ones that are merely unusual.
 
 ### Judging a fare
 

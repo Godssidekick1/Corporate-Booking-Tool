@@ -115,7 +115,7 @@ route file's header comment (… means it continues there).
 | `/api/dashboard` | GET | The figures on a corporate user's dashboard, by what they are: |
 | `/api/employees/me` | GET, PATCH | Self-service profile endpoint — an employee reading/writing their OWN… |
 | `/api/employees` | POST | Adds an employee to the admin's client. |
-| `/api/expense-review/claims/[id]/decide` | POST |  { lines: [{ itemId, approve, reason? }], note? }… |
+| `/api/expense-review/claims/[id]/decide` | POST |  { lines: [{ itemId, approve, approvedAmount?, appeal?, reason? }], note? }: approve, approve for less, or reject each line; answer an alcohol appeal… |
 | `/api/expense-review/claims/[id]` | GET | A claim for its reviewer: who claimed it, every line with what was read… |
 | `/api/expense-review/export` | GET | The claims waiting to be paid back, as CSV (finance and admins): |
 | `/api/expense-review/reimburse` | POST | Finance marks approved claims as paid back, with a date and reference. |

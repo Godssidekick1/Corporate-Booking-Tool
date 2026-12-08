@@ -4,7 +4,7 @@ Sources: [docs/go-live-checklist.md](../go-live-checklist.md),
 [docs/future-changes.md](../future-changes.md),
 [docs/provider-questions.md](../provider-questions.md), and what was found
 in the code while writing this handbook. Keep those three docs current; this
-page is a summary of them as of 3 December 2026.
+page is a summary of them as of 8 December 2026.
 
 ## Before production (blocking)
 
@@ -33,6 +33,13 @@ the full list of `BookingStatus` values; the exact cancel path and every
 cancelling one passenger of several. Also in the code: whether search's
 `PreferredClass` wants a word or a letter for non-economy (marked
 "unverified against UAT").
+
+**Asked for on 7 December 2026: every error code and status value, for every
+endpoint** (section 6 of provider-questions.md). A cancel on the UAT was
+refused with only a generic message and nobody could see why. When the lists
+arrive, map each code to plain words in
+[providerErrors.ts](../../app/lib/book/providerErrors.ts) and warn before a
+cancel that is too close to departure.
 
 ## Not built yet
 
@@ -67,6 +74,8 @@ cancelling one passenger of several. Also in the code: whether search's
 | `per_diem_allowance` is a policy field nothing evaluates | [policy/fields.ts](../../app/lib/policy/fields.ts) | Either evaluate it (expenses) or remove it |
 | `seat_selection` tier in the evaluator never fires | [evaluateBooking.ts](../../app/lib/rule-engine/evaluateBooking.ts) | No config field exists; remove if never wired |
 | `hold_auto_issue`, `sbt_ticketing` columns are reserved | [clientGates.ts](../../app/lib/clients/clientGates.ts) | Nothing to gate yet |
+| 30 files over 500 lines | `app/book/details/[flightKey]/page.tsx` (2,000), `amadeus/client.ts`, `repositories/employees.ts` and `clients.ts`, the ticket and confirm pages, forms of payment, traveller profiles | The hardest files for a newcomer. Split the biggest pages into components when next changing them |
+| Alcohol detection not measured on real bills | [alcohol.ts](../../app/lib/expenses/alcohol.ts) | Tested on 23 synthetic bills only. Measure on 20 to 30 real ones (personal details blanked) before a client relies on automatic removal |
 | Receipt reader gaps | [receiptParser.ts](../../app/lib/expenses/receiptParser.ts) | Fill a date several lines agree on; read the restaurant behind a delivery app; suggest "what was it for" from the item; read an unsplit "Taxes" line |
 | `npm run lint` reports 11 warnings, no errors (3 Dec 2026) | `api/internal/test-amadeus`, `book/details`, `book/flights`, `AppShell.tsx`, `platform/SignOutButton.tsx`, `tmc/dashboard`, `tmc/configurations/traveller-profiles`, `tests/routes/refreshFare.test.ts` | Unused variables, stale `eslint-disable` lines, and `window.location.href` used for in-app navigation. The 7 errors were fixed on 3 Dec 2026 (see below) |
 | `schema/baseline.sql` dates from 3 Nov 2026 | [schema/](../../schema/) | Harmless (newer migrations apply on top) but worth `npm run db:baseline` |
