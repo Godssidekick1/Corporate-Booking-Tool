@@ -4,7 +4,7 @@ import { db, transaction } from '@/app/lib/db'
 import { route } from '@/app/lib/http/handler'
 import { isUuid } from '@/app/lib/book/bookingActor'
 import * as expenses from '@/app/lib/repositories/expenses'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { expenseCaller, canReimburse } from '@/app/lib/expenses/access'
 import { todayIst } from '@/app/lib/expenses/today'
 
@@ -36,8 +36,8 @@ export const POST = route(async (req: NextRequest) => {
 
   const updated = await transaction(async tx => {
     const n = await expenses.markReimbursed(tx, caller.me.client_id, claimIds, { date, mode, ref, by: user.id })
-    await audit.append(tx, {
-      action: 'expense_claim.reimbursed', entityType: 'expense_claim', entityId: claimIds[0], userId: user.id, clientId: caller.me.client_id,
+    await record(tx, 'expense_claim.reimbursed', {
+      entityType: 'expense_claim', entityId: claimIds[0], clientId: caller.me.client_id,
       metadata: { claims: claimIds, marked: n, date, mode, ref },
     })
     return n

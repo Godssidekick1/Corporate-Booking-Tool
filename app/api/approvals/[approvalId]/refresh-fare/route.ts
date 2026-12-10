@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { db } from '@/app/lib/db'
+import { recordStandalone } from '@/app/lib/audit/record'
 import * as approvals from '@/app/lib/repositories/approvals'
 import * as bookings from '@/app/lib/repositories/bookings'
 import * as employees from '@/app/lib/repositories/employees'
@@ -81,6 +82,11 @@ export const POST = route(async (
     if (!pricing) {
       const again = await refindFare(booking)
       if (!again.found) {
+        // Checked, and no longer sold: the approver acts on that.
+        await recordStandalone('booking.fare_refreshed', {
+          entityType: 'booking', entityId: booking.id, subjectEmployeeId: booking.employee_id, clientId: booking.client_id,
+          metadata: { approval_id: approvalId, previous_total: previousTotal, outcome: again.reason },
+        })
         return Response.json({
           ok: true, outcome: again.reason, previousTotal,
           message: again.reason === 'flight_gone'
@@ -125,6 +131,11 @@ export const POST = route(async (
   } catch (approvalUpdateError) {
     console.error('[refresh-fare] refreshed the fare but could not update the approval row', approvalUpdateError, { approvalId })
   }
+
+  await recordStandalone('booking.fare_refreshed', {
+    entityType: 'booking', entityId: booking.id, subjectEmployeeId: booking.employee_id, clientId: booking.client_id,
+    metadata: { approval_id: approvalId, previous_total: previousTotal, new_total: newTotal, change, verdict: repriced.verdict },
+  })
 
   // Since approval was asked for: what the approver weighs.
   const requested = Number(booking.requested_total ?? previousTotal)

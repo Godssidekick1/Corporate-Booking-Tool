@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { amadeus, AmadeusError, CustomerInfo } from '@/app/lib/amadeus/client'
+import { recordStandalone } from '@/app/lib/audit/record'
 import { providerFailure, failureKind, alreadyOnFlightMessage, outcomeUnknown } from '@/app/lib/book/providerErrors'
 import * as employees from '@/app/lib/repositories/employees'
 import { actingTraveller } from '@/app/lib/book/bookingActor'
@@ -69,6 +70,10 @@ async function finalizeHeld(
     await bookingsRepo.markHeld(db, bookingId, pnr, confirmedBy)
   } catch (err) {
     updateError = err
+  }
+
+  if (!updateError) {
+    await recordStandalone('booking.booked', { entityType: 'booking', entityId: bookingId, metadata: { pnr, reference_no: result.ReferenceNo ?? null } })
   }
 
   if (updateError) {

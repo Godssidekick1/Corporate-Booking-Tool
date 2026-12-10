@@ -6,6 +6,7 @@ import { toPaise } from './money'
 import { checkFigures, normaliseInvoiceNo, type CheckResult } from './receiptChecks'
 import { checkExpense, type ExpenseLimits, type PolicyFlag, type Verdict } from './expensePolicy'
 import { alcoholRule, assessAlcohol, type AlcoholAnswer, type AlcoholRecord } from './alcohol'
+import { airportCodes, stateFromTerms, tripContext } from './tripContext'
 import type { ReceiptLine } from './receiptParser'
 import { riskLevel, riskSignals, type FileEvidence, type PriorItem, type RiskSignal } from './riskSignals'
 
@@ -18,6 +19,9 @@ import { riskLevel, riskSignals, type FileEvidence, type PriorItem, type RiskSig
 
 export interface ItemFacts {
   itemId: string | null
+  // The trip it belongs to, if any: its bookings give the trip checks their
+  // dates, flights and states.
+  tripId?: string | null
   clientId: string
   employeeId: string
   category: string
@@ -69,7 +73,7 @@ const paise = (n: number | null) => (n === null ? null : toPaise(n))
 
 export async function assessItem(db: Queryable, f: ItemFacts, today: string): Promise<Assessment> {
   const settings = await expenses.clientExpenseSettings(db, f.clientId)
-  const [limits, spent, candidates, phashes] = await Promise.all([
+  const [limits, spent, candidates, phashes, tripBookings, usual] = await Promise.all([
     expenseLimits(db, f.employeeId),
     expenses.spentInCategory(db, f.clientId, f.employeeId, f.category, f.date, f.itemId),
     expenses.priorCandidates(db, f.clientId, {
@@ -77,7 +81,12 @@ export async function assessItem(db: Queryable, f: ItemFacts, today: string): Pr
       date: f.date, amount: f.amount, employeeId: f.employeeId,
     }),
     f.receipt?.phash ? expenses.recentPhashes(db, f.clientId, f.receipt.id) : Promise.resolve([]),
+    f.tripId ? expenses.tripBookingsForChecks(db, f.clientId, f.tripId) : Promise.resolve([]),
+    expenses.usualInCategory(db, f.clientId, f.employeeId, f.category, f.itemId),
   ])
+  const terms = tripBookings.length ? await expenses.airportTerms(db, airportCodes(tripBookings)) : []
+  const stateOfAirport = new Map(terms.map(t => [t.code, stateFromTerms(t.terms_search)]))
+  const trip = tripContext(tripBookings, code => stateOfAirport.get(code) ?? null)
 
   const policy = checkExpense(
     {
@@ -120,6 +129,8 @@ export async function assessItem(db: Queryable, f: ItemFacts, today: string): Pr
     checks,
     stateOnBill: f.stateOnBill,
     capPerItem: typeof capKey === 'number' ? toPaise(capKey) : null,
+    trip,
+    usual: usual.median !== null ? { median: toPaise(usual.median), count: usual.count } : null,
     receiptThreshold: toPaise(Number(settings?.expense_receipt_required_above ?? 500)),
   })
 

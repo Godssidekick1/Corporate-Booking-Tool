@@ -10,7 +10,7 @@ import { db, transaction } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
 import * as bookingsRepo from '@/app/lib/repositories/bookings'
 import * as approvals from '@/app/lib/repositories/approvals'
-import * as audit from '@/app/lib/repositories/audit'
+import { record as recordAudit } from '@/app/lib/audit/record'
 import * as refunds from '@/app/lib/repositories/refunds'
 import { route } from '@/app/lib/http/handler'
 
@@ -68,8 +68,9 @@ export const POST = route(async (
     return Response.json({ error: can.error, code: can.code, status: booking.status }, { status: 409 })
   }
 
+  // What every cancel entry says; the traveller is its subject.
   const auditEntry = (status: string, extra: Record<string, unknown>) => ({
-    action: 'booking.cancelled', entityType: 'booking', entityId: booking.id, userId: user.id,
+    entityType: 'booking', entityId: booking.id, subjectEmployeeId: booking.employee_id,
     clientId: booking.client_id, tmcId: booking.tmc_id,
     metadata: { from_status: booking.status, to_status: status, on_behalf: onBehalf, reason, ...extra },
   })
@@ -89,9 +90,9 @@ export const POST = route(async (
       for (const partner of partners) {
         await bookingsRepo.withdraw(tx, partner.id, { by: me.id, reason, statuses: ['pending_approval'] })
         steps += await approvals.withdrawPending(tx, partner.id)
-        await audit.append(tx, { ...auditEntry('cancelled', { with_pair: booking.id }), entityId: partner.id })
+        await recordAudit(tx, 'booking.cancelled', { ...auditEntry('cancelled', { with_pair: booking.id }), entityId: partner.id })
       }
-      await audit.append(tx, auditEntry('cancelled', { approval_steps_withdrawn: steps, ...(partners.length ? { pair_withdrawn: partners.map(p => p.id) } : {}) }))
+      await recordAudit(tx, 'booking.cancelled', auditEntry('cancelled', { approval_steps_withdrawn: steps, ...(partners.length ? { pair_withdrawn: partners.map(p => p.id) } : {}) }))
       return { steps, partners: partners.map(p => p.id) }
     })
     if (!withdrawn) {
@@ -145,7 +146,7 @@ export const POST = route(async (
       // A ticket was paid for: its refund goes to the TMC's cancellation
       // queue, one per passenger (app/lib/repositories/refunds.ts).
       if (record.wasTicketed) await refunds.createForBooking(tx, booking.id)
-      await audit.append(tx, auditEntry(status, {
+      await recordAudit(tx, 'booking.cancelled', auditEntry(status, {
         change_request_id: record.changeRequestId, provider_status: record.cancelStatus,
       }))
     })

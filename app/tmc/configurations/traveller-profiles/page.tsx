@@ -32,6 +32,9 @@ interface TravelerProfile {
   gender?: string
   dateOfBirth?: string
   passportNumber?: string
+  // The last four, from the list: the full number is a recorded "Show"
+  // (app/lib/privacy/passport.ts).
+  passportMasked?: string
   issuingCountry?: string
   nationality?: string
   passportExpiryDate?: string
@@ -254,6 +257,22 @@ export default function TravellerProfilesPage() {
   function edit(patch: Partial<Employee>) {
     setDraft(prev => (prev ? { ...prev, ...patch } : prev))
     setDirty(true); setSuccess('')
+  }
+
+  // The full passport number, on purpose: the server records each reveal.
+  // Into the draft without marking it edited, so closing asks nothing.
+  const [revealing, setRevealing] = useState(false)
+  async function revealPassport(id: string) {
+    setRevealing(true); setError('')
+    try {
+      const d = await fetch(`/api/tmc/traveler-profiles/${id}/passport`, { method: 'POST' }).then(r => r.json())
+      if (!d.ok) { setError(d.error || 'Could not show the passport number.'); return }
+      setDraft(prev => prev && prev.id === id ? { ...prev, traveler_profile: { ...(prev.traveler_profile ?? {}), passportNumber: d.passportNumber } } : prev)
+    } catch {
+      setError('Could not show the passport number.')
+    } finally {
+      setRevealing(false)
+    }
   }
 
   function editProfile(key: keyof TravelerProfile, value: string) {
@@ -863,6 +882,18 @@ export default function TravellerProfilesPage() {
                                 />
                               ) : f.kind === 'city' ? (
                                 <CitySelect strict country={country} state={p.state} value={value} onChange={v => editProfile('city', v)} />
+                              ) : f.key === 'passportNumber' && p.passportNumber === undefined && p.passportMasked ? (
+                                // Masked until asked for; typing a new one replaces it.
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                  <input
+                                    type="text" value="" placeholder={`${p.passportMasked} (hidden)`} style={{ ...s.input, flex: 1 }}
+                                    aria-label="Passport number (hidden)"
+                                    onChange={e => editProfile('passportNumber', e.target.value)}
+                                  />
+                                  <button type="button" style={s.ghostBtn} disabled={revealing} onClick={() => revealPassport(draft.id)}>
+                                    {revealing ? 'Showing…' : 'Show'}
+                                  </button>
+                                </div>
                               ) : (
                                 <input
                                   type="text" value={value} placeholder={f.placeholder} style={s.input}

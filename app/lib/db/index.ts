@@ -1,7 +1,7 @@
 import type { PoolClient, QueryResult } from 'pg'
 import { getPool } from './pool'
 import type { Queryable } from './sql'
-import { currentContext, contextKey, contextValues } from './context'
+import { currentContext, contextKey, contextValues, actorValues } from './context'
 
 // ── The data layer's public surface ──────────────────────────────────────────
 // What routes and app/lib may import. Deliberately NOT the sql tag: SQL is
@@ -33,8 +33,12 @@ import { currentContext, contextKey, contextValues } from './context'
 const CARRIES = Symbol('cbt.dbContext')
 type Tagged = PoolClient & { [CARRIES]?: string }
 
-const SET_SESSION = `select set_config('app.scope', $1, false), set_config('app.tmc_id', $2, false), set_config('app.client_id', $3, false)`
-const SET_LOCAL = `select set_config('app.scope', $1, true), set_config('app.tmc_id', $2, true), set_config('app.client_id', $3, true)`
+// The tenant, then who is acting (app/lib/db/context.ts): the audit trail's
+// database triggers read app.user_id, app.actor_role and app.request_id.
+const SET_SESSION = `select set_config('app.scope', $1, false), set_config('app.tmc_id', $2, false), set_config('app.client_id', $3, false),
+  set_config('app.user_id', $4, false), set_config('app.actor_role', $5, false), set_config('app.request_id', $6, false)`
+const SET_LOCAL = `select set_config('app.scope', $1, true), set_config('app.tmc_id', $2, true), set_config('app.client_id', $3, true),
+  set_config('app.user_id', $4, true), set_config('app.actor_role', $5, true), set_config('app.request_id', $6, true)`
 
 function transactionPooled(): boolean {
   return process.env.DB_POOL_MODE === 'transaction' || Boolean(process.env.VERCEL)
@@ -48,7 +52,7 @@ async function query(text: string, values?: unknown[]): Promise<QueryResult> {
     if (transactionPooled()) {
       await client.query('begin')
       try {
-        await client.query(SET_LOCAL, contextValues(ctx))
+        await client.query(SET_LOCAL, [...contextValues(ctx), ...actorValues(ctx)])
         const result = await client.query(text, values)
         await client.query('commit')
         return result
@@ -59,7 +63,7 @@ async function query(text: string, values?: unknown[]): Promise<QueryResult> {
     }
     const key = contextKey(ctx)
     if (client[CARRIES] !== key) {
-      await client.query(SET_SESSION, contextValues(ctx))
+      await client.query(SET_SESSION, [...contextValues(ctx), ...actorValues(ctx)])
       client[CARRIES] = key
     }
     return await client.query(text, values)
@@ -74,7 +78,7 @@ export const db: Queryable = { query }
 
 export type { Queryable } from './sql'
 export { transaction, type TransactionOptions } from './transaction'
-export { asSystem, enterContext, runAsRequest, setOutsideContext, currentContext, type DbContext } from './context'
+export { asSystem, enterContext, runAsRequest, setOutsideContext, currentContext, requestFacts, setRequestFacts, type DbContext, type RequestFacts } from './context'
 export {
   ConstraintViolation,
   RowNotFound,

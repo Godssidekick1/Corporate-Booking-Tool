@@ -9,6 +9,8 @@ import { money } from '@/app/lib/trips/status'
 import { VERDICT_META } from '@/app/lib/policy/verdictLabels'
 import FlightDetails from '@/app/components/book/FlightDetails'
 import type { ChoiceContext, CheaperOption } from '@/app/lib/policy/lowestLogicalFare'
+import { bulkRefusal } from '@/app/lib/approval-engine/bulkDecision'
+import { localIst } from '@/app/lib/approval-engine/queueFilter'
 
 // ── /approvals ────────────────────────────────────────────────────────────
 // A manager/finance/admin's approval queue: bookings currently waiting on
@@ -17,6 +19,14 @@ import type { ChoiceContext, CheaperOption } from '@/app/lib/policy/lowestLogica
 // re-verifies server-side that the caller is really the assigned approver —
 // this page's own auth is just for showing the right person's queue, not
 // the real enforcement.
+//
+// Finding and clearing many (user, 2026-12-09: a manager had 216 waiting and
+// could not find the one person): search by name, email, PNR, city or trip;
+// sort by waiting time or departure; filter chips with counts; and a checkbox
+// per request to approve the routine ones, or reject several with one note,
+// at once (POST /api/approvals/bulk; what bulk won't do:
+// app/lib/approval-engine/bulkDecision.ts). All of it is done on the server,
+// across every page.
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface ApprovalItem {
@@ -37,6 +47,9 @@ interface ApprovalItem {
   createdAt: string
   actionedAt: string | null
   escalatedFromName?: string | null
+  // The first departure (local time) and whether it has gone.
+  departs?: string | null
+  departed?: boolean
   booking: {
     bookingType: string
     totalCost: number
@@ -130,6 +143,42 @@ export default function ApprovalsPage() {
   const [refreshed, setRefreshed] = useState<Record<string, RefreshAnswer>>({})
   // Which cards show the flight in full.
   const [detailsOpen, setDetailsOpen] = useState<Record<string, boolean>>({})
+  // Search, filters and sort, sent to the server; the search waits for a
+  // pause in typing.
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<QueueFilterKey>('all')
+  const [sort, setSort] = useState<QueueSort>('waiting')
+  const [facets, setFacets] = useState<Facets | null>(null)
+  // Selected for a bulk decision, by approval id.
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [bulkNote, setBulkNote] = useState('')
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkResult, setBulkResult] = useState<string | null>(null)
+  useEffect(() => {
+    // A new search starts from the first page, with nothing selected.
+    const t = setTimeout(() => { setQuery(search.trim()); setPendingPage(1); setSelected(new Set()) }, 350)
+    return () => clearTimeout(t)
+  }, [search])
+  // So does a new filter or sort.
+  function changeFilter(f: QueueFilterKey) { setFilter(f); setPendingPage(1); setSelected(new Set()) }
+  function changeSort(v: QueueSort) { setSort(v); setPendingPage(1); setSelected(new Set()) }
+
+  // "Suggest this" on a cheaper option, per card: the text it added to the
+  // note. The card says so beside the note box until the text is sent or
+  // edited away (user, 2026-12-09: a silent fill went unnoticed).
+  const [suggested, setSuggested] = useState<Record<string, string>>({})
+  function suggestFare(approvalId: string, text: string) {
+    addReadyNote(approvalId, text)
+    setSuggested(prev => ({ ...prev, [approvalId]: text }))
+    // Bring the note box into view, ready to edit, once it holds the text.
+    requestAnimationFrame(() => {
+      const box = document.getElementById(`approval-note-${approvalId}`) as HTMLTextAreaElement | null
+      if (!box) return
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      box.focus({ preventScroll: true })
+    })
+  }
 
   // A ready note fills the box, or is added to what is already there; the
   // text stays editable before Approve or Reject.
@@ -151,8 +200,8 @@ export default function ApprovalsPage() {
 
   useEffect(() => {
     load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load reads the page numbers it depends on
-  }, [pendingPage, historyPage])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load reads the page numbers and filters it depends on
+  }, [pendingPage, historyPage, query, filter, sort])
 
   useEffect(() => {
     function handlePopState() {
@@ -164,12 +213,25 @@ export default function ApprovalsPage() {
     return () => window.removeEventListener('popstate', handlePopState)
   }, [router])
 
-  async function load() {
-    setLoading(true)
+  // Only the latest load's answer is shown: a slower, older one (a quiet
+  // reload still in flight when the filter changes) is dropped.
+  const loadSeq = useRef(0)
+
+  // A quiet load (after a fare refresh or a decision) keeps the list on
+  // screen and the scroll where it is; the cards update in place. Only a new
+  // page, search, filter or sort shows the spinner.
+  async function load(opts: { quiet?: boolean } = {}) {
+    const seq = ++loadSeq.current
+    if (!opts.quiet) setLoading(true)
     setError('')
     try {
-      const res = await fetch(`/api/approvals?pendingPage=${pendingPage}&historyPage=${historyPage}`)
+      const params = new URLSearchParams({ sort })
+      if (query) params.set('q', query)
+      const f = FILTERS.find(x => x.key === filter)
+      if (f?.param) params.set(f.param[0], f.param[1])
+      const res = await fetch(`/api/approvals?pendingPage=${pendingPage}&historyPage=${historyPage}&${params}`)
       const data = await res.json()
+      if (seq !== loadSeq.current) return
       if (!data.ok) {
         setError(data.error || 'Could not load approvals.')
         return
@@ -180,10 +242,11 @@ export default function ApprovalsPage() {
       setHistoryTotal(data.historyTotal ?? data.history.length)
       setUrgentTotal(data.urgentCount ?? 0)
       setPageSize(data.pageSize ?? 10)
+      setFacets(data.facets ?? null)
     } catch {
-      setError('Something went wrong loading approvals.')
+      if (seq === loadSeq.current) setError('Something went wrong loading approvals.')
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
   }
 
@@ -201,9 +264,9 @@ export default function ApprovalsPage() {
       // booking away: the approver decides on the new price (user, 2026-11-18).
       setRefreshed(prev => ({ ...prev, [approvalId]: data }))
       // The refreshed price/verdict is now saved server-side — reload the
-      // queue so this card shows the new numbers rather than patching
-      // fields in locally and risking drift from what's actually stored.
-      await load()
+      // queue, quietly, so this card shows the new numbers rather than
+      // patching fields in locally and risking drift from what's stored.
+      await load({ quiet: true })
     } catch {
       setError('Something went wrong refreshing the fare. Please try again.')
     } finally {
@@ -230,8 +293,10 @@ export default function ApprovalsPage() {
       // Reload rather than patch state locally — a decision can create a
       // NEW pending row for the next tier (a different approver, so it
       // won't show here), or flip the booking to approved/misconfigured;
-      // simplest to just re-fetch the queue fresh.
-      await load()
+      // simplest to just re-fetch the queue fresh, quietly: the approver
+      // stays where they were in the list.
+      setSuggested(prev => { const n = { ...prev }; delete n[approvalId]; return n })
+      await load({ quiet: true })
     } catch {
       setError('Something went wrong recording your decision. Please try again.')
     } finally {
@@ -239,8 +304,40 @@ export default function ApprovalsPage() {
     }
   }
 
+  // Several at once: each is decided as one click would, and the answer says
+  // what happened to each (some may have been decided elsewhere meanwhile).
+  async function handleBulk(decision: 'approve' | 'reject', ids: string[]) {
+    if (ids.length === 0) return
+    setBulkBusy(true)
+    setError('')
+    setBulkResult(null)
+    try {
+      const res = await fetch('/api/approvals/bulk', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approvalIds: ids, decision, note: bulkNote.trim() || undefined }),
+      })
+      const data = await res.json()
+      if (!data.ok) { setError(data.error || 'Could not record your decisions.'); return }
+      hasDecidedRef.current = true
+      const verb = decision === 'approve' ? 'Approved' : 'Rejected'
+      const skipped = (data.results as { ok: boolean; error?: string }[]).filter(r => !r.ok)
+      setBulkResult(`${verb} ${data.done} of ${ids.length}.${skipped.length ? ` Not decided: ${skipped.length} (${[...new Set(skipped.map(r => r.error))].join(' ')})` : ''}`)
+      setSelected(new Set())
+      setBulkNote('')
+      await load({ quiet: true })
+    } catch {
+      setError('Something went wrong recording your decisions. Please try again.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
   const list = tab === 'pending' ? pending : history
   const urgentCount = urgentTotal
+  const now = localIst(Date.now())
+  const chosen = pending.filter(i => selected.has(i.approvalId))
+  const approvable = chosen.filter(i => !bulkRefusal('approve', { verdict: i.verdict, departs: i.departs ?? null }, now))
+  const allOnPage = pending.length > 0 && pending.every(i => selected.has(i.approvalId))
 
   return (
     <div className="page-frame medium" style={s.page}>
@@ -277,13 +374,51 @@ export default function ApprovalsPage() {
         </button>
       </div>
 
+      {tab === 'pending' && (
+        <div style={s.toolbar}>
+          <div style={s.searchRow}>
+            <input
+              type="search" value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Search by name, email, PNR, city or trip" aria-label="Search approvals" style={s.search}
+            />
+            <select value={sort} onChange={e => changeSort(e.target.value as QueueSort)} aria-label="Sort" style={s.sortSelect}>
+              <option value="waiting">Waiting longest first</option>
+              <option value="newest">Newest requests first</option>
+              <option value="departing">Departing soonest first</option>
+            </select>
+          </div>
+          <div style={s.chips} role="group" aria-label="Filter">
+            {FILTERS.map(f => {
+              const n = facets ? facets[f.count] : null
+              if (f.key !== 'all' && n === 0 && filter !== f.key) return null
+              return (
+                <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => changeFilter(f.key)}
+                  style={{ ...s.chip, ...(filter === f.key ? s.chipOn : {}), ...(f.key === 'departed' && filter !== f.key ? s.chipMuted : {}) }}>
+                  {f.label}{n !== null ? <span style={s.chipCount}>{n}</span> : null}
+                </button>
+              )
+            })}
+          </div>
+          {pending.length > 0 && (
+            <label style={s.selectAll}>
+              <input type="checkbox" checked={allOnPage}
+                onChange={e => setSelected(prev => { const n = new Set(prev); for (const i of pending) { if (e.target.checked) n.add(i.approvalId); else n.delete(i.approvalId) } return n })} />
+              Select all on this page
+            </label>
+          )}
+        </div>
+      )}
+
+      {bulkResult && <div style={s.bulkResult}>{bulkResult}</div>}
       {error && <div style={s.errorBanner}><span style={s.bannerIcon}>⚠</span> {error}</div>}
 
       {loading ? (
         <div style={s.loadingRow}><div style={s.spinner} /></div>
       ) : list.length === 0 ? (
         <div style={s.emptyState}>
-          {tab === 'pending' ? 'Nothing waiting on you right now.' : 'No decisions in the last 30 days.'}
+          {tab === 'pending'
+            ? (query || filter !== 'all' ? 'Nothing waiting matches this search or filter.' : 'Nothing waiting on you right now.')
+            : 'No decisions in the last 30 days.'}
         </div>
       ) : (
         <div style={s.list}>
@@ -294,8 +429,14 @@ export default function ApprovalsPage() {
             const isUrgent = tab === 'pending' && hoursPending(item.createdAt) >= URGENT_HOURS
 
             return (
-              <div key={item.approvalId} style={{ ...s.card, ...(isUrgent ? s.cardUrgent : {}) }}>
+              <div key={item.approvalId} style={{ ...s.card, ...(isUrgent && !item.departed ? s.cardUrgent : {}), ...(selected.has(item.approvalId) ? s.cardSelected : {}) }}>
                 <div style={s.cardTop}>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minWidth: 0 }}>
+                  {tab === 'pending' && (
+                    <input type="checkbox" checked={selected.has(item.approvalId)} style={s.cardCheck}
+                      aria-label={`Select ${item.traveler?.fullName ?? 'this request'}`}
+                      onChange={e => setSelected(prev => { const n = new Set(prev); if (e.target.checked) n.add(item.approvalId); else n.delete(item.approvalId); return n })} />
+                  )}
                   <div>
                     {item.kind === 'trip' && <div style={s.kindLabel}>Trip sign-off</div>}
                     {item.booking?.forGuest && <div style={s.kindLabel}>Guest booking</div>}
@@ -307,8 +448,12 @@ export default function ApprovalsPage() {
                       {' · '}{tab === 'pending' ? timeAgo(item.createdAt) : `decided ${item.actionedAt ? timeAgo(item.actionedAt) : ''}`}
                     </div>
                   </div>
+                  </div>
                   <div style={s.badges}>
-                    {isUrgent && (
+                    {tab === 'pending' && item.departed && (
+                      <span style={{ ...s.badge, color: '#4B5563', background: '#F3F4F6' }}>Flight has left</span>
+                    )}
+                    {isUrgent && !item.departed && (
                       <span style={s.urgentBadge}>⏱ Urgent</span>
                     )}
                     {verdictMeta && (
@@ -363,7 +508,7 @@ export default function ApprovalsPage() {
                       {item.booking?.choice && (
                         <CheaperOptions
                           choice={item.booking.choice}
-                          onSuggest={tab === 'pending' ? text => addReadyNote(item.approvalId, text) : undefined}
+                          onSuggest={tab === 'pending' ? text => suggestFare(item.approvalId, text) : undefined}
                         />
                       )}
                     </div>
@@ -409,7 +554,17 @@ export default function ApprovalsPage() {
                         </button>
                       ))}
                     </div>
+                    {suggested[item.approvalId] && (noteDraft[item.approvalId] ?? '').includes(suggested[item.approvalId]) && (
+                      <div style={s.suggestNotice} role="status">
+                        <span aria-hidden="true">✓</span>
+                        <span>
+                          Cheaper fare suggested in your note to {item.traveler?.fullName ?? 'the traveller'}.
+                          {' '}Approve or reject to send it: they read it with your decision.
+                        </span>
+                      </div>
+                    )}
                     <textarea
+                      id={`approval-note-${item.approvalId}`}
                       placeholder="Note to the traveller (optional). Pick a quick note above, or write your own."
                       value={noteDraft[item.approvalId] ?? ''}
                       onChange={e => setNoteDraft(prev => ({ ...prev, [item.approvalId]: e.target.value }))}
@@ -443,12 +598,52 @@ export default function ApprovalsPage() {
         </div>
       )}
 
+      {tab === 'pending' && chosen.length > 0 && (
+        <div style={s.bulkBar} role="region" aria-label="Decide the selected requests">
+          <div style={{ fontSize: 13, fontWeight: 600 }}>
+            {chosen.length} selected
+            {approvable.length < chosen.length && (
+              <span style={{ fontWeight: 400, color: '#6B7280' }}>
+                {' '}· {chosen.length - approvable.length} can&apos;t be approved together (out of policy, or the flight has left)
+              </span>
+            )}
+          </div>
+          <input value={bulkNote} onChange={e => setBulkNote(e.target.value)} maxLength={1000}
+            placeholder="Note to the travellers (needed to reject)" aria-label="Note to the travellers" style={s.bulkNote} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" disabled={bulkBusy || !bulkNote.trim()} onClick={() => handleBulk('reject', chosen.map(i => i.approvalId))}
+              title={bulkNote.trim() ? undefined : 'Write a note first: each traveller reads it'}
+              style={{ ...s.rejectBtn, opacity: bulkBusy || !bulkNote.trim() ? 0.5 : 1 }}>
+              Reject {chosen.length}
+            </button>
+            <button type="button" disabled={bulkBusy || approvable.length === 0} onClick={() => handleBulk('approve', approvable.map(i => i.approvalId))}
+              style={{ ...s.approveBtn, opacity: bulkBusy || approvable.length === 0 ? 0.5 : 1 }}>
+              {bulkBusy ? 'Saving…' : `Approve ${approvable.length}`}
+            </button>
+          </div>
+        </div>
+      )}
+
       {tab === 'pending'
         ? <Pagination page={pendingPage} pageSize={pageSize} total={pendingTotal} onPageChange={setPendingPage} busy={loading} noun="approvals" />
         : <Pagination page={historyPage} pageSize={pageSize} total={historyTotal} onPageChange={setHistoryPage} busy={loading} noun="decisions" />}
     </div>
   )
 }
+
+// The filter chips: what each asks the server for, and which count it shows.
+type Facets = { all: number; green: number; amber: number; red: number; booking: number; trip: number; soon: number; departed: number }
+type QueueSort = 'waiting' | 'newest' | 'departing'
+type QueueFilterKey = 'all' | 'red' | 'amber' | 'green' | 'soon' | 'departed' | 'trip'
+const FILTERS: { key: QueueFilterKey; label: string; count: keyof Facets; param?: [string, string] }[] = [
+  { key: 'all', label: 'All', count: 'all' },
+  { key: 'red', label: 'Out of policy', count: 'red', param: ['verdict', 'red'] },
+  { key: 'amber', label: 'Needs approval', count: 'amber', param: ['verdict', 'amber'] },
+  { key: 'green', label: 'Within policy', count: 'green', param: ['verdict', 'green'] },
+  { key: 'soon', label: 'Leaving within 48 h', count: 'soon', param: ['when', 'soon'] },
+  { key: 'trip', label: 'Trip sign-offs', count: 'trip', param: ['kind', 'trip'] },
+  { key: 'departed', label: 'Flight has left', count: 'departed', param: ['when', 'departed'] },
+]
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
 const hhmm = (iso: string) => /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? ''
@@ -651,7 +846,22 @@ const s: Record<string, React.CSSProperties> = {
   emptyState: { padding: '60px 20px', textAlign: 'center' as const, fontSize: '13px', color: '#9CA3AF' },
 
   list: { display: 'flex', flexDirection: 'column' as const, gap: '14px' },
-  card: { background: '#fff', border: '1px solid #E5E7EB', borderRadius: '14px', padding: '18px' },
+  card: { background: '#fff', borderWidth: 1, borderStyle: 'solid', borderColor: '#E5E7EB', borderRadius: '14px', padding: '18px' },
+  cardSelected: { borderColor: '#000835', boxShadow: '0 0 0 1px #000835' },
+  cardCheck: { width: 17, height: 17, marginTop: 2, accentColor: '#000835', flex: 'none' },
+  toolbar: { display: 'flex', flexDirection: 'column' as const, gap: 10, marginBottom: 16 },
+  searchRow: { display: 'flex', gap: 8, flexWrap: 'wrap' as const },
+  search: { flex: '1 1 280px', height: 40, padding: '0 12px', fontSize: 13.5, border: '1px solid #D1D5DB', borderRadius: 8, outline: 'none', background: '#fff' },
+  sortSelect: { height: 40, padding: '0 10px', fontSize: 13, border: '1px solid #D1D5DB', borderRadius: 8, background: '#fff', cursor: 'pointer' },
+  chips: { display: 'flex', gap: 6, flexWrap: 'wrap' as const },
+  chip: { display: 'inline-flex', alignItems: 'center', gap: 6, height: 30, padding: '0 12px', borderRadius: 999, borderWidth: 1, borderStyle: 'solid', borderColor: '#D1D5DB', background: '#fff', color: '#374151', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' },
+  chipOn: { background: '#000835', borderColor: '#000835', color: '#fff' },
+  chipMuted: { color: '#6B7280', borderStyle: 'dashed' },
+  chipCount: { fontSize: 11, fontWeight: 700, opacity: 0.75 },
+  selectAll: { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#374151', alignSelf: 'flex-start' as const, cursor: 'pointer' },
+  bulkResult: { padding: '10px 12px', borderRadius: 10, background: '#F0FDF4', border: '1px solid #BBF7D0', color: '#166534', fontSize: 13, marginBottom: 14 },
+  bulkBar: { position: 'sticky' as const, bottom: 12, zIndex: 5, marginTop: 14, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' as const, padding: '12px 14px', background: '#fff', border: '1px solid #000835', borderRadius: 12, boxShadow: '0 10px 30px -12px rgba(0,8,53,0.35)' },
+  bulkNote: { flex: '1 1 240px', height: 38, padding: '0 10px', fontSize: 13, border: '1px solid #D1D5DB', borderRadius: 8, outline: 'none' },
   cardUrgent: { borderColor: '#FECACA', boxShadow: '0 0 0 1px #FECACA' },
   cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px', gap: '10px' },
   travelerName: { fontSize: '14.5px', fontWeight: 700, color: '#111827' },
@@ -732,6 +942,10 @@ const s: Record<string, React.CSSProperties> = {
     borderRadius: '999px', padding: '4px 10px', cursor: 'pointer',
   },
 
+  suggestNotice: {
+    display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '12.5px', lineHeight: 1.45, color: '#1E3A8A',
+    background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '8px', padding: '8px 10px', marginBottom: '8px',
+  },
   noteInput: {
     width: '100%', fontSize: '12.5px', color: '#111827', background: '#F9FAFB', border: '1px solid #E5E7EB',
     borderRadius: '8px', padding: '8px 10px', outline: 'none', resize: 'vertical' as const, marginBottom: '10px', fontFamily: 'inherit',
@@ -747,4 +961,4 @@ const s: Record<string, React.CSSProperties> = {
     flex: 1, height: '38px', background: '#000835', color: '#fff', border: 'none',
     borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
   },
-}
+} 

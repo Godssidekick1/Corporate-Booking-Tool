@@ -10,8 +10,13 @@ import { CategoryIcon, Chip, CLAIM_STATUS, VERDICT_CHIP, dayLabel, rupees, type 
 
 // ── /expenses ────────────────────────────────────────────────────────────────
 // The employee's expenses: what they have added and not yet claimed, and their
-// claims. Select expenses, then Create claim. Plain on purpose (user,
-// 2026-11-27): tiles, two tabs, a table. GET /api/expenses.
+// claims. Plain on purpose (user, 2026-11-27): tiles, two tabs, a table.
+// GET /api/expenses.
+//
+// One claim, one trip (user, 2026-12-08): unsubmitted expenses are grouped by
+// the trip they belong to, with "Not on a trip" last, and each group is
+// claimed on its own. ?trip=<id> (the trip page's "Claim this trip") opens
+// that trip's claim straight away.
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface Overview {
@@ -31,7 +36,8 @@ export default function ExpensesPage() {
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useUrlTab<Tab>('tab', 'items', ['items', 'claims'])
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [claimOpen, setClaimOpen] = useState(false)
+  // The group being claimed: a trip's id, or '' for expenses on no trip.
+  const [claimGroup, setClaimGroup] = useState<string | null>(null)
 
   const load = useCallback(() => {
     fetch('/api/expenses')
@@ -40,6 +46,8 @@ export default function ExpensesPage() {
         if (!r.ok) throw new Error(d.error ?? 'Could not load your expenses.')
         setData(d)
         setPicked(new Set(d.drafts.map((i: ExpenseRow) => i.id)))
+        const trip = new URLSearchParams(window.location.search).get('trip')
+        if (trip && (d.drafts as ExpenseRow[]).some(i => i.tripId === trip)) setClaimGroup(trip)
       })
       .catch(e => setError(e.message))
   }, [])
@@ -65,8 +73,10 @@ export default function ExpensesPage() {
     )
   }
 
-  const selected = data?.drafts.filter(i => picked.has(i.id)) ?? []
-  const selectedTotal = selected.reduce((a, i) => a + i.amount, 0)
+  // Unsubmitted expenses by trip, trips first, then those on no trip.
+  const groups = groupByTrip(data?.drafts ?? [], data?.trips ?? [])
+  const claiming = claimGroup === null ? null : groups.find(g => g.tripId === (claimGroup || null)) ?? null
+  const claimItems = claiming ? claiming.items.filter(i => picked.has(i.id)) : []
 
   return (
     <main className="page-frame medium" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -76,9 +86,6 @@ export default function ExpensesPage() {
           <p style={s.lead}>Add expenses as you spend. Claim them together when you are ready.</p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" style={{ ...s.ghostBtn, ...(selected.length === 0 ? s.off : {}) }} disabled={selected.length === 0} onClick={() => setClaimOpen(true)}>
-            Create claim{selected.length ? ` (${selected.length})` : ''}
-          </button>
           <Link href="/expenses/new" style={s.primaryBtn}>+ Add expense</Link>
         </div>
       </div>
@@ -108,13 +115,30 @@ export default function ExpensesPage() {
             <Link href="/expenses/new" style={{ ...s.primaryBtn, marginTop: 8 }}>+ Add expense</Link>
           </div>
         ) : (
-          <div style={s.table}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {groups.map(g => {
+            const inGroup = g.items.filter(i => picked.has(i.id))
+            const groupKey = g.tripId ?? ''
+            return (
+          <section key={groupKey} aria-label={g.tripId ? `Trip: ${g.name}` : 'Not on a trip'} style={s.table}>
+            <div style={s.groupHead}>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ display: 'block', fontWeight: 700, color: 'var(--color-ink)' }}>{g.tripId ? g.name : 'Not on a trip'}</span>
+                <span style={{ display: 'block', fontSize: 12.5, color: 'var(--color-secondary)' }}>
+                  {g.items.length} expense{g.items.length === 1 ? '' : 's'} · {rupees(g.items.reduce((a, i) => a + i.amount, 0))}
+                  {g.tripId && <> · <Link href={`/trips/${g.tripId}`} style={{ color: 'var(--color-rail)' }}>open the trip</Link></>}
+                </span>
+              </span>
+              <button type="button" style={{ ...s.ghostBtn, ...(inGroup.length === 0 ? s.off : {}) }} disabled={inGroup.length === 0} onClick={() => setClaimGroup(groupKey)}>
+                {g.tripId ? 'Claim this trip' : 'Create claim'}{inGroup.length !== g.items.length ? ` (${inGroup.length})` : ''}
+              </button>
+            </div>
             <div style={{ ...s.row, ...s.th }}>
-              <input type="checkbox" aria-label="Select all" checked={selected.length === data.drafts.length}
-                onChange={e => setPicked(e.target.checked ? new Set(data.drafts.map(i => i.id)) : new Set())} style={s.check} />
+              <input type="checkbox" aria-label={`Select all in ${g.tripId ? g.name : 'Not on a trip'}`} checked={inGroup.length === g.items.length}
+                onChange={e => setPicked(prev => { const n = new Set(prev); for (const i of g.items) { if (e.target.checked) n.add(i.id); else n.delete(i.id) } return n })} style={s.check} />
               <span>Expense</span><span>Date</span><span style={{ textAlign: 'right' }}>Amount</span><span>Checks</span>
             </div>
-            {data.drafts.map(i => {
+            {g.items.map(i => {
               const cat = catBy.get(i.categoryCode)
               const v = VERDICT_CHIP[i.verdict]
               return (
@@ -141,14 +165,13 @@ export default function ExpensesPage() {
                 </div>
               )
             })}
-            <div style={s.foot}>
-              <span>{selected.length} selected · {rupees(selectedTotal)}</span>
-              <button type="button" style={s.linkBtn} disabled={!selected.length} onClick={() => setClaimOpen(true)}>Create a claim from the selected</button>
-            </div>
+          </section>
+            )
+          })}
           </div>
         )
       ) : data.claims.length === 0 ? (
-        <div style={s.empty}>No claims yet. Select expenses on the Not submitted tab and create one.</div>
+        <div style={s.empty}>No claims yet. On the Not submitted tab, claim a trip&apos;s expenses, or those on no trip.</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {data.claims.map(c => {
@@ -179,14 +202,15 @@ export default function ExpensesPage() {
         </div>
       )}
 
-      {data && (
+      {data && claiming && (
         <CreateClaim
-          open={claimOpen}
-          onClose={() => setClaimOpen(false)}
-          items={selected}
-          trips={data.trips}
+          key={claiming.tripId ?? ''}
+          open
+          onClose={() => setClaimGroup(null)}
+          items={claimItems}
+          trip={claiming.tripId ? { id: claiming.tripId, name: claiming.name } : null}
           categories={catBy}
-          onDone={id => { setClaimOpen(false); router.push(`/expenses/claims/${id}`) }}
+          onDone={id => { setClaimGroup(null); router.push(`/expenses/claims/${id}`) }}
         />
       )}
     </main>
@@ -203,17 +227,31 @@ function Tile({ label, value, sub }: { label: string; value: string; sub: string
   )
 }
 
-function CreateClaim({ open, onClose, items, trips, categories, onDone }: {
+interface DraftGroup { tripId: string | null; name: string; items: ExpenseRow[] }
+
+// Trips in the order their latest expense was added, then "Not on a trip".
+function groupByTrip(drafts: ExpenseRow[], trips: { id: string; name: string }[]): DraftGroup[] {
+  const byTrip = new Map<string | null, ExpenseRow[]>()
+  for (const d of drafts) byTrip.set(d.tripId, [...(byTrip.get(d.tripId) ?? []), d])
+  const names = new Map(trips.map(t => [t.id, t.name]))
+  const out: DraftGroup[] = [...byTrip.entries()]
+    .filter(([id]) => id !== null)
+    .map(([id, items]) => ({ tripId: id, name: names.get(id as string) || 'A trip', items }))
+  const none = byTrip.get(null)
+  if (none) out.push({ tripId: null, name: 'Not on a trip', items: none })
+  return out
+}
+
+function CreateClaim({ open, onClose, items, trip, categories, onDone }: {
   open: boolean
   onClose: () => void
   items: ExpenseRow[]
-  trips: { id: string; name: string }[]
+  trip: { id: string; name: string } | null
   categories: Map<string, Category>
   onDone: (claimId: string) => void
 }) {
-  const [title, setTitle] = useState('')
+  const [title, setTitle] = useState(trip?.name ?? '')
   const [purpose, setPurpose] = useState('')
-  const [tripId, setTripId] = useState('')
   const [declared, setDeclared] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -226,7 +264,7 @@ function CreateClaim({ open, onClose, items, trips, categories, onDone }: {
     try {
       const r = await fetch('/api/expenses/claims', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ itemIds: items.map(i => i.id), title, purpose: purpose || null, tripId: tripId || null, declared }),
+        body: JSON.stringify({ itemIds: items.map(i => i.id), title, purpose: purpose || null, tripId: trip?.id ?? null, declared }),
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error ?? 'The claim could not be submitted.')
@@ -242,7 +280,7 @@ function CreateClaim({ open, onClose, items, trips, categories, onDone }: {
     <SlideOver
       open={open}
       onClose={onClose}
-      title="Create a claim"
+      title={trip ? 'Claim this trip' : 'Create a claim'}
       subtitle={`${items.length} expense${items.length === 1 ? '' : 's'} · ${rupees(total)}`}
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -262,12 +300,11 @@ function CreateClaim({ open, onClose, items, trips, categories, onDone }: {
           <span style={s.label}>Purpose (optional)</span>
           <textarea value={purpose} onChange={e => setPurpose(e.target.value)} maxLength={500} rows={2} style={{ ...s.input, height: 'auto', padding: 10 }} />
         </label>
-        <label style={s.field}>
-          <span style={s.label}>Trip (optional)</span>
-          <input list="claim-trips" value={trips.find(t => t.id === tripId)?.name ?? tripId}
-            onChange={e => setTripId(trips.find(t => t.name === e.target.value)?.id ?? '')} placeholder="Type to find a trip" style={s.input} />
-          <datalist id="claim-trips">{trips.map(t => <option key={t.id} value={t.name} />)}</datalist>
-        </label>
+        <div style={s.tripNote}>
+          {trip
+            ? <>For the trip <b>{trip.name}</b>. Its flights are on the claim too, paid by the company, so the approver sees the whole trip.</>
+            : <>These expenses are not on a trip.</>}
+        </div>
 
         <div style={{ border: '1px solid var(--color-line)', borderRadius: 12, overflow: 'hidden' }}>
           {items.map(i => (
@@ -323,4 +360,6 @@ const s = {
   warn: { padding: '10px 12px', borderRadius: 10, background: 'var(--color-warn-bg)', color: 'var(--color-warn-fg)', fontSize: 13 },
   alert: { padding: '10px 12px', borderRadius: 10, background: 'var(--color-danger-bg)', color: 'var(--color-danger-fg)', fontSize: 13 },
   off: { opacity: 0.45, cursor: 'not-allowed' },
+  groupHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '12px 18px', borderBottom: '1px solid var(--color-line)', flexWrap: 'wrap' as const },
+  tripNote: { padding: '10px 12px', borderRadius: 10, background: 'var(--color-info-bg)', color: 'var(--color-info-fg)', fontSize: 13, lineHeight: 1.45 },
 }

@@ -84,7 +84,7 @@ d('expense review', () => {
 
   it('keeps claim steps out of the flight and trip approvals queue', async () => {
     const step = await one<{ id: string }>(db, sql`select id from approvals where claim_id = ${claimId}`)
-    expect((await approvals.pendingFor(db, finance.id, { from: 0, to: 50 })).rows.map(r => r.id)).not.toContain(step.id)
+    expect((await approvals.pendingFor(db, finance.id, { from: 0, to: 50 }, { now: '2026-01-01T00:00:00', soon: '2026-01-03T00:00:00' })).rows.map(r => r.id)).not.toContain(step.id)
     expect(await call(decideApproval, { as: finance, method: 'PATCH', url: `/api/approvals/${step.id}`, params: { approvalId: step.id }, body: { decision: 'approve' } }))
       .toMatchObject({ status: 409, json: { error: expect.stringMatching(/Expense review/) } })
   })

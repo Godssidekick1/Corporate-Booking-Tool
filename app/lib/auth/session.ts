@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers'
 import type { NextResponse } from 'next/server'
-import { db, asSystem, enterContext, type Queryable, type DbContext } from '@/app/lib/db'
+import { db, asSystem, enterContext, setRequestFacts, type Queryable, type DbContext } from '@/app/lib/db'
 import * as accounts from '@/app/lib/repositories/accounts'
 import * as employees from '@/app/lib/repositories/employees'
 import { newToken, tokenId, isToken } from './tokens'
@@ -144,8 +144,12 @@ async function lookupPrincipal(token: string | undefined | null): Promise<Princi
 export async function currentUser(): Promise<Principal | null> {
   const jar = await cookies()
   const me = await principalForToken(jar.get(SESSION_COOKIE)?.value)
-  // From here on, this request's queries see only this person's tenant.
-  if (me) enterContext(me.context)
+  // From here on, this request's queries see only this person's tenant, and
+  // its audit entries name them (and the role they act in).
+  if (me) {
+    enterContext(me.context)
+    setRequestFacts({ actorId: me.id, actorRole: me.employee?.role ?? (me.isPlatformAdmin ? 'platform' : null) })
+  }
   return me
 }
 

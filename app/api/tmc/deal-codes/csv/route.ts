@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import * as dealCodes from '@/app/lib/repositories/dealCodes'
+import { recordStandalone } from '@/app/lib/audit/record'
 import type { NewDealCode } from '@/app/lib/repositories/dealCodes'
 import { route } from '@/app/lib/http/handler'
 import { rateLimited } from '@/app/lib/http/rateLimit'
@@ -64,6 +65,8 @@ export const GET = route(async () => {
   return new Response(csv, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
+      // How many rows left the system: recorded by route() (data.exported).
+      'X-Row-Count': String(rows.length),
       'Content-Disposition': 'attachment; filename="deal-codes.csv"',
     },
   })
@@ -226,5 +229,9 @@ export const POST = route(async (req: NextRequest) => {
   // One statement: the accepted rows land together or not at all.
   await dealCodes.insertDeals(db, inserts)
 
+  await recordStandalone('data.imported', {
+    entityType: 'tmc', entityId: auth.tmcId, tmcId: auth.tmcId, clientId: null,
+    metadata: { import: 'deal_codes', imported: accepted, rejected },
+  })
   return Response.json({ ok: true, imported: accepted, rejected, verdicts })
 })

@@ -56,10 +56,16 @@ export interface TripFlight {
   label: string // "BLR → DEL 21:30"
 }
 
+// Built from the trip's bookings (app/lib/expenses/tripContext.ts).
 export interface TripContext {
   startDate: string
-  endDate: string
+  // Null when the trip doesn't fly home: the stay after a one-way flight is
+  // not "outside the trip".
+  endDate: string | null
   destinationState: string | null
+  // Every state the trip flew to. A bill from any of them, or from a state a
+  // flight left, is expected.
+  visitedStates?: string[]
   flights: TripFlight[]
 }
 
@@ -186,13 +192,17 @@ function context(input: RiskInput): RiskSignal[] {
   const { item, trip } = input
   if (!trip || !item.date) return []
   const out: RiskSignal[] = []
-  if (days(trip.startDate, item.date) < -1 || days(item.date, trip.endDate) < -1) {
-    out.push({ code: 'outside_trip', level: 'warn', message: `Dated ${item.date}, outside the trip (${trip.startDate} to ${trip.endDate}).` })
+  const before = days(trip.startDate, item.date) < -1
+  const after = trip.endDate !== null && days(item.date, trip.endDate) < -1
+  if (before || after) {
+    const span = trip.endDate ? `${trip.startDate} to ${trip.endDate}` : `from ${trip.startDate}`
+    out.push({ code: 'outside_trip', level: 'warn', message: `Dated ${item.date}, outside the trip (${span}).` })
   }
-  if (trip.destinationState && input.stateOnBill && trip.destinationState !== input.stateOnBill) {
+  const visited = trip.visitedStates ?? (trip.destinationState ? [trip.destinationState] : [])
+  if (visited.length && input.stateOnBill && !visited.includes(input.stateOnBill)) {
     // A bill from home (the airport ride out) is normal; anywhere else is worth a look.
     const flewFrom = trip.flights.some(f => f.fromState === input.stateOnBill)
-    if (!flewFrom) out.push({ code: 'other_state', level: 'warn', message: `The bill is from ${input.stateOnBill}; the trip was to ${trip.destinationState}.` })
+    if (!flewFrom) out.push({ code: 'other_state', level: 'warn', message: `The bill is from ${input.stateOnBill}; the trip went to ${visited.join(', ')}.` })
   }
   if (item.time && input.stateOnBill) {
     // Where was the traveller at the bill's time? After the last flight that

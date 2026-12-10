@@ -656,8 +656,13 @@ async function remove() {
     await c.query(`delete from employee_approval_templates where employee_id in (select id from r_people)`)
     await c.query(`delete from policy_group_band_ranks where policy_group_id in (select id from r_groups)`)
     await c.query(`delete from deal_code_category_types where category_id in (select id from r_categories)`)
-    // Sign-in events and the like name the person but no TMC.
-    await c.query(`delete from audit_log where user_id in (select id from r_people)`)
+    // The demo's audit entries. The log is append-only (20261210000000):
+    // removing a made-up TMC's history is the one deliberate exception, said
+    // so here. Sign-in events name the person but no TMC; the rest carry the
+    // TMC or one of its clients (no foreign keys to clear them any more).
+    await c.query(`set local cbt.audit_maintenance = 'on'`)
+    await c.query(`delete from audit_log where user_id in (select id from r_people)
+      or tmc_id = $1 or client_id in (select id from clients where tmc_id = $1)`, [tmc])
     await c.query(`delete from auth_attempts where key like '%demo%.example.test%'`)
     await c.query(`delete from sessions where account_id in (select id from r_people)`)
     await c.query(`delete from auth_tokens where account_id in (select id from r_people)`)

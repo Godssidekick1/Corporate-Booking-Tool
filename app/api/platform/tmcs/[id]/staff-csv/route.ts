@@ -1,5 +1,6 @@
 import { requirePlatformAdmin } from '@/app/lib/permissions/requirePlatformAdmin'
 import { inviteFailure } from '@/app/lib/onboarding/onboardTmc'
+import { recordStandalone } from '@/app/lib/audit/record'
 import { createAccount, sendInvite } from '@/app/lib/auth/flows'
 import { PERMISSION_KEYS, isPermissionKey } from '@/app/lib/permissions/permissionKeys'
 import { NextRequest } from 'next/server'
@@ -77,6 +78,8 @@ export const GET = route(async (req: NextRequest, { params }: Ctx) => {
   return new Response(body, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
+      // How many rows left the system: recorded by route() (data.exported).
+      'X-Row-Count': String(staff.length),
       'Content-Disposition': `attachment; filename="${filename}"`,
     },
   })
@@ -183,5 +186,10 @@ export const POST = route(async (req: NextRequest, { params }: Ctx) => {
     }
   }
 
+  // One entry for the upload; each account it created has its own.
+  await recordStandalone('data.imported', {
+    entityType: 'tmc', entityId: id, tmcId: id, clientId: null,
+    metadata: { import: 'tmc_staff', rows: rows.length, created, skipped, failed: errors.length },
+  })
   return Response.json({ ok: true, created, skipped, errors })
 })

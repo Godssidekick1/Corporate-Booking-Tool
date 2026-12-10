@@ -8,6 +8,7 @@ import * as trips from '@/app/lib/repositories/trips'
 import * as employees from '@/app/lib/repositories/employees'
 import { route } from '@/app/lib/http/handler'
 import { parsePageParams } from '@/app/lib/pagination'
+import { queueFilter } from '@/app/lib/approval-engine/queueFilter'
 
 // ── GET /api/approvals ───────────────────────────────────────────────────
 // Returns everything the logged-in employee needs to act on their approval
@@ -16,6 +17,12 @@ import { parsePageParams } from '@/app/lib/pagination'
 // they've already made (approved/rejected), each enriched with the
 // traveler's name and the booking's route/cost/dates so the manager isn't
 // staring at a bare bookingId.
+//
+// The pending list can be searched, filtered and sorted (?q, verdict, kind,
+// when, sort: app/lib/approval-engine/queueFilter.ts), across every page, and
+// comes with each filter's count for the chips (user, 2026-12-09: a manager
+// with hundreds waiting could not find one person). Each request says when
+// it departs and whether that has passed.
 //
 // An approver signs off what the COMPANY spends, which is the sell total —
 // and it is the figure policy was evaluated against, so showing the airline
@@ -49,12 +56,15 @@ export const GET = route(async (req: NextRequest) => {
   const URGENT_MS = 10 * 60 * 60 * 1000
   const urgentBefore = new Date(Date.now() - URGENT_MS).toISOString()
 
-  const [pendingPage, historyPage] = await Promise.all([
-    // Oldest-waiting first — the ones that have sat longest surface at the top.
-    approvals.pendingFor(db, caller.id, summaryOnly ? { from: 0, to: 2 } : pendingParams),
+  // The dashboard summary always takes the plain queue, oldest first.
+  const filter = queueFilter(summaryOnly ? new URLSearchParams() : sp)
+  const [pendingPage, historyPage, facets] = await Promise.all([
+    // Oldest-waiting first unless sorted by newest or by departure.
+    approvals.pendingFor(db, caller.id, summaryOnly ? { from: 0, to: 2 } : pendingParams, filter),
     // History is only needed for the full page, not the dashboard summary —
     // skip the query entirely rather than fetch and discard it.
     summaryOnly ? Promise.resolve(NONE) : approvals.decidedSince(db, caller.id, thirtyDaysAgo, historyParams),
+    summaryOnly ? Promise.resolve(null) : approvals.pendingFacets(db, caller.id, filter),
   ])
   const pending = pendingPage.rows
   const history = historyPage.rows
@@ -64,7 +74,7 @@ export const GET = route(async (req: NextRequest) => {
   if (allApprovals.length === 0) {
     return Response.json(summaryOnly
       ? { ok: true, pendingCount: 0, oldestNames: [] }
-      : { ok: true, pending: [], history: [], pendingTotal: 0, historyTotal: 0, urgentCount: 0, pageSize: pendingParams.pageSize })
+      : { ok: true, pending: [], history: [], pendingTotal: 0, historyTotal: 0, urgentCount: 0, pageSize: pendingParams.pageSize, facets })
   }
 
   // A row approves a booking (air approval) or a trip (its sign-off).
@@ -113,7 +123,7 @@ export const GET = route(async (req: NextRequest) => {
     })
   }
 
-  function enrich(a: approvals.QueueRow) {
+  function enrich(a: approvals.QueueRow & { departs?: string | null }) {
     const booking = a.booking_id ? bookingById.get(a.booking_id) : undefined
     const tripCard = a.trip_id ? tripById.get(a.trip_id) : undefined
     const travellerId = booking?.employee_id ?? tripCard?.traveller_id
@@ -132,6 +142,10 @@ export const GET = route(async (req: NextRequest) => {
       actionedAt: a.actioned_at,
       // Passed on to this approver after waiting too long (escalation).
       escalatedFromName: a.escalated_from_name,
+      // The first departure (local time), and whether it has gone: a flight
+      // that has left is never approved in bulk.
+      departs: a.departs ?? null,
+      departed: !!a.departs && a.departs < filter.now,
       booking: booking ? {
         bookingType: booking.booking_type,
         totalCost: booking.total_cost,
@@ -176,5 +190,6 @@ export const GET = route(async (req: NextRequest) => {
     urgentCount: (await approvals.pendingCounts(db, caller.id, urgentBefore)).urgent,
     historyTotal: historyPage.total,
     pageSize: pendingParams.pageSize,
+    facets,
   })
 })

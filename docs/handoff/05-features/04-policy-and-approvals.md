@@ -238,6 +238,48 @@ traveller passed over, which can be suggested in the note), the traveller's
 reason, Refresh fare, and quick notes. Never the airline's figure: the
 approver is an ordinary employee.
 
+"Suggest this" on a cheaper option writes the suggestion into the note,
+scrolls the note box into view and focuses it, and the card says so ("Cheaper
+fare suggested in your note to …: approve or reject to send it") until the
+decision is made or the text is edited away. After a Refresh fare or a
+decision the list reloads quietly: no spinner, the scroll stays where it was,
+and the card updates in place.
+
+**Finding one among many** (since 9 December 2026, after a demo manager had
+216 waiting and couldn't find one person). The pending list is searched,
+filtered and sorted in SQL, across every page
+([approvals.ts](../../../app/lib/repositories/approvals.ts) `pendingFor`,
+the URL read by [queueFilter.ts](../../../app/lib/approval-engine/queueFilter.ts)):
+- **search** by traveller name or email, PNR, trip name, or an airport code
+  or city (each word must match one of them);
+- **filters**: out of policy, needs approval, within policy, leaving within
+  48 hours, trip sign-offs, flight has left. Each chip shows its count
+  (`pendingFacets`);
+- **sort**: waiting longest (default), newest requests first, or departing
+  soonest (flights still to come first; those that have left go after them).
+
+Departure times are compared as local wall-clock strings, the way
+itineraries store them, with "now" written in India's time.
+
+**Several at once** (`POST /api/approvals/bulk`, at most 50). Each request is
+decided exactly as one click would: the decision logic lives in
+[decideApproval.ts](../../../app/lib/approval-engine/decideApproval.ts), shared
+by the single PATCH and the bulk route, each request in its own transaction.
+[bulkDecision.ts](../../../app/lib/approval-engine/bulkDecision.ts) sets the
+limits, the same on the page and the server:
+- **approve**: within policy or needs approval only. Never out of policy
+  (look at those one by one), never a flight that has already left.
+- **reject**: anything, with a note the travellers read.
+
+The answer lists what happened to each, since some may have been decided
+elsewhere meanwhile.
+
+**What the traveller sees after approval.** The confirm page used to repeat
+the booking-time verdict ("Out of policy") after the request was approved.
+Now an approved request reads "Approved by <name>", with the approver's note,
+and below it the booking-time verdict and its reasons as the record of why it
+went for approval.
+
 ## Things that went wrong, and what they taught
 
 - **A `manager` role disagreed with the reporting line.** Someone with the

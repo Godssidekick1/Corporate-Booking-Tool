@@ -7,6 +7,7 @@ import { useConfirm } from '@/app/components/confirm/ConfirmProvider'
 import { SkeletonRecord } from '@/app/components/Skeleton'
 import { Chip, CLAIM_STATUS, PAYMENT_LABEL, VERDICT_CHIP, dayLabel, rupees, type ExpenseRow } from '@/app/components/expenses/shared'
 import ReceiptPreview from '@/app/components/expenses/ReceiptPreview'
+import TripPanel, { type TripSummaryView } from '@/app/components/expenses/TripPanel'
 
 // ── /expense-review/[id] ─────────────────────────────────────────────────────
 // One claim for its reviewer. The bill is ALWAYS on screen beside what was
@@ -46,6 +47,9 @@ interface Detail {
   canDecide: boolean
   steps: { tier: number; status: string; approverName: string | null; note: string | null; at: string | null; isMe: boolean }[]
   lines: Line[]
+  // The trip the claim is for: its dates and flights, to judge each bill by
+  // where the traveller was. Null when the claim has no trip.
+  trip: TripSummaryView | null
 }
 
 // less: approve a lower amount (amount, in rupees as typed). appeal: the
@@ -164,6 +168,8 @@ export default function ReviewClaimPage({ params }: { params: Promise<{ id: stri
         <div style={s.bandStat}><div style={s.bandLabel}>TO LOOK AT</div><div style={{ ...s.bandValue, color: flags ? '#FFC46B' : '#fff' }}>{flags}</div></div>
         <div style={s.bandStat}><div style={s.bandLabel}>STATUS</div><div style={{ marginTop: 6 }}><Chip bg={st.bg} fg={st.fg}>{st.label}</Chip></div></div>
       </section>
+
+      {data.trip && <TripPanel trip={data.trip} />}
 
       <div style={s.columns}>
         {/* ── Lines ─────────────────────────────────────────────────── */}

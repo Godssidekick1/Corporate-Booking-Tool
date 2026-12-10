@@ -1,6 +1,9 @@
 import type { NextRequest } from 'next/server'
 import { Unauthenticated } from '@/app/lib/auth/session'
-import { runAsRequest, asSystem } from '@/app/lib/db'
+import { randomUUID } from 'node:crypto'
+import { runAsRequest, asSystem, setRequestFacts, requestFacts } from '@/app/lib/db'
+import { recordDenied, recordStandalone } from '@/app/lib/audit/record'
+import { clientIp } from '@/app/lib/auth/request'
 
 // ── route() ──────────────────────────────────────────────────────────────────
 // NOTE THE FILENAME. This lives in app/, where Next treats any file called
@@ -37,6 +40,10 @@ import { runAsRequest, asSystem } from '@/app/lib/db'
 //    A route that serves people before anyone is known -- sign-in, password
 //    links, the public ticket link, the provisioning hook -- is declared
 //    route(handler, { scope: 'system' }), and is reviewed as such.
+//
+// 5. EVERY REQUEST GETS AN ID, and its address and browser are noted, for the
+//    audit trail (app/lib/audit/record.ts): the entries one click writes share
+//    the id. Who is acting is added when they are known (currentUser()).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -61,6 +68,22 @@ export interface RouteOptions {
   scope?: 'request' | 'system'
 }
 
+// Filters are recorded by name and value; anything that looks like a secret
+// or a contact detail is left out by recordStandalone's scrub.
+async function recordExport(req: NextRequest, res: Response): Promise<void> {
+  const { actorId } = requestFacts()
+  const rows = Number(res.headers.get('x-row-count'))
+  await recordStandalone('data.exported', {
+    entityType: 'export', entityId: actorId ?? '00000000-0000-0000-0000-000000000000',
+    metadata: {
+      route: req.nextUrl.pathname,
+      filters: Object.fromEntries([...req.nextUrl.searchParams].slice(0, 20).map(([k, v]) => [k, v.slice(0, 100)])),
+      rows: Number.isFinite(rows) && res.headers.has('x-row-count') ? rows : null,
+      file: /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? null,
+    },
+  })
+}
+
 export function route<Ctx = unknown>(
   handler: (req: NextRequest, ctx: Ctx) => Promise<Response>,
   options: RouteOptions = {}
@@ -71,7 +94,17 @@ export function route<Ctx = unknown>(
       return Response.json({ error: 'Cross-site request refused' }, { status: 403 })
     }
     try {
-      return await scoped(() => handler(req, ctx))
+      return await scoped(async () => {
+        setRequestFacts({ requestId: randomUUID(), ip: clientIp(req), userAgent: req.headers.get('user-agent')?.slice(0, 400) ?? null })
+        const res = await handler(req, ctx)
+        // A refused request, recorded here once for every route (aggregated:
+        // app/lib/audit/record.ts). Only for someone signed in.
+        if (res.status === 403) await recordDenied(`${req.method} ${req.nextUrl.pathname}`, 'forbidden')
+        // Every file of data that leaves the system, from any route: who, which
+        // export, with which filters, how many rows (DPDP: who saw what).
+        if (res.ok && /text\/csv/i.test(res.headers.get('content-type') ?? '')) await recordExport(req, res)
+        return res
+      })
     } catch (err) {
       if (err instanceof Unauthenticated) {
         return Response.json({ error: 'Not authenticated' }, { status: 401 })

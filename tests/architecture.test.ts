@@ -88,6 +88,16 @@ describe('architecture', () => {
   // route() is where a request's database scope starts (no tenant until
   // sign-in decides one; app/lib/db/context.ts). A handler outside it runs
   // with whatever scope it inherits. These two read no tenant data.
+  // The audit trail is written only through app/lib/audit/record.ts, which
+  // fills who, which request, the category and visibility, and strips secrets.
+  it('nothing writes the audit trail except app/lib/audit/record.ts', () => {
+    const offenders = APP_SOURCE
+      .filter(p => rel(p) !== 'app/lib/audit/record.ts' && rel(p) !== 'app/lib/repositories/audit.ts')
+      .filter(p => /\baudit\.append\(|insert\s+into\s+audit_log/i.test(read(p)))
+      .map(rel)
+    expect(offenders).toEqual([])
+  })
+
   it('every API handler runs inside route()', () => {
     const OUTSIDE = ['app/api/health/route.ts', 'app/api/internal/test-amadeus/route.ts']
     const bare = APP_SOURCE

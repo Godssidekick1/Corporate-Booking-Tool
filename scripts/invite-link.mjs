@@ -67,8 +67,8 @@ try {
     [id, accountId]
   )
   await client.query(
-    `insert into audit_log (user_id, action, entity_type, entity_id, metadata)
-     values (null, 'auth.invite_sent', 'account', $1, '{"via": "invite-link script"}'::jsonb)`,
+    `insert into audit_log (user_id, action, category, entity_type, entity_id, metadata)
+     values (null, 'auth.invite_sent', 'auth', 'account', $1, '{"via": "invite-link script"}'::jsonb)`,
     [accountId]
   )
   await client.query('commit')

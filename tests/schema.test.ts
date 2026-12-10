@@ -1,6 +1,8 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { transaction } from '@/app/lib/db/transaction'
 import { closePool } from '@/app/lib/db/pool'
+import pg from 'pg'
+import { testOwnerUrl } from './harness/testDatabase'
 
 // ── The schema, as a test ────────────────────────────────────────────────────
 // Runs against cbt_test, which globalSetup has brought up to date with
@@ -57,9 +59,11 @@ d('schema', () => {
   it('the app role can reach every table: each has its app_access policy', async () => {
     // Row-level security denies by default, so a new table without the policy
     // would be invisible to the application (which connects as cbt_app).
+    // audit_log has a read policy and an add policy instead (tested below).
     const missing = await rows<{ t: string }>(`
       select c.relname as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public' and c.relkind in ('r', 'p') and c.relrowsecurity
+         and c.relname <> 'audit_log'
          and not exists (select 1 from pg_policies p
                           where p.schemaname = 'public' and p.tablename = c.relname
                             and p.policyname = 'app_access' and 'cbt_app' = any(p.roles))
@@ -188,5 +192,159 @@ d('schema', () => {
       select pg_get_constraintdef(oid) as def from pg_constraint
        where conrelid = 'public.approvals'::regclass and conname = 'approvals_status_check'`)
     expect(status?.def).toContain('superseded')
+  })
+
+  // ── The audit trail (20261210000000_audit_trail_foundation) ───────────────
+  // Append-only for everyone; the app may read and add, within its tenant;
+  // a company never reads the TMC's or the platform's entries.
+
+  it('the audit trail: the app may only read and add', async () => {
+    const grants = await rows<{ p: string }>(`
+      select privilege_type as p from information_schema.role_table_grants
+       where table_schema = 'public' and table_name = 'audit_log' and grantee = 'cbt_app' order by 1`)
+    expect(grants.map(r => r.p)).toEqual(['INSERT', 'SELECT'])
+    const policies = await rows<{ name: string; cmd: string }>(`
+      select policyname as name, cmd from pg_policies where schemaname = 'public' and tablename = 'audit_log' order by 1`)
+    expect(policies).toEqual([{ name: 'app_audit_append', cmd: 'INSERT' }, { name: 'app_audit_read', cmd: 'SELECT' }])
+  })
+
+  it('the audit trail: no foreign keys, so a deleted subject leaves its entries unchanged', async () => {
+    const fks = await rows<{ n: string }>(`
+      select conname as n from pg_constraint where conrelid = 'public.audit_log'::regclass and contype = 'f'`)
+    expect(fks).toEqual([])
+  })
+
+  it('the audit trail: even the owner cannot change, delete or empty it', async () => {
+    const owner = new pg.Client({ connectionString: testOwnerUrl() })
+    await owner.connect()
+    try {
+      await owner.query('begin')
+      const { rows: [row] } = await owner.query(`
+        insert into audit_log (action, category, entity_type, entity_id) values ('auth.signin', 'auth', 'account', gen_random_uuid())
+        returning id`)
+      for (const stmt of [`update audit_log set action = 'x' where id = '${row.id}'`, `delete from audit_log where id = '${row.id}'`, 'truncate audit_log']) {
+        await owner.query('savepoint s')
+        await expect(owner.query(stmt), stmt).rejects.toThrow(/append-only/)
+        await owner.query('rollback to savepoint s')
+      }
+    } finally {
+      await owner.query('rollback').catch(() => {})
+      await owner.end()
+    }
+  })
+
+  it('the audit trail: a company reads its own client entries, never the TMC\'s, the platform\'s or another company\'s', async () => {
+    const owner = new pg.Client({ connectionString: testOwnerUrl() })
+    await owner.connect()
+    try {
+      await owner.query('begin')
+      const { rows: [tmc] } = await owner.query(`insert into tmcs (name) values ('Audit test TMC') returning id`)
+      const { rows: [a] } = await owner.query(`insert into clients (name, tmc_id) values ('Audit A', $1) returning id`, [tmc.id])
+      const { rows: [b] } = await owner.query(`insert into clients (name, tmc_id) values ('Audit B', $1) returning id`, [tmc.id])
+      const add = (client: string | null, visibility: string, action: string) => owner.query(`
+        insert into audit_log (client_id, tmc_id, action, category, visibility, entity_type, entity_id)
+        values ($1, $2, $3, 'booking', $4, 'booking', gen_random_uuid())`, [client, tmc.id, action, visibility])
+      await add(a.id, 'client', 'a.client')
+      await add(a.id, 'tmc', 'a.tmc')
+      await add(a.id, 'platform', 'a.platform')
+      await add(b.id, 'client', 'b.client')
+      await add(null, 'tmc', 'tmc.own')
+
+      const as = async (scope: string, tmcId: string, clientId: string) => {
+        await owner.query('set local role cbt_app')
+        await owner.query(`select set_config('app.scope', $1, true), set_config('app.tmc_id', $2, true), set_config('app.client_id', $3, true)`, [scope, tmcId, clientId])
+        const { rows } = await owner.query(`select action from audit_log where tmc_id = $1 order by action`, [tmc.id])
+        await owner.query('reset role')
+        return rows.map((r: { action: string }) => r.action)
+      }
+      expect(await as('tenant', tmc.id, a.id)).toEqual(['a.client'])
+      expect(await as('tenant', tmc.id, '')).toEqual(['a.client', 'a.tmc', 'b.client', 'tmc.own'])
+
+      // Adding: only within its own tenant.
+      await owner.query('set local role cbt_app')
+      await owner.query(`select set_config('app.scope', 'tenant', true), set_config('app.tmc_id', $1, true), set_config('app.client_id', $2, true)`, [tmc.id, a.id])
+      await owner.query('savepoint s')
+      await expect(owner.query(`insert into audit_log (client_id, action, category, entity_type, entity_id)
+        values ($1, 'x', 'booking', 'booking', gen_random_uuid())`, [b.id])).rejects.toThrow(/row-level security/)
+      await owner.query('rollback to savepoint s')
+      await owner.query(`insert into audit_log (client_id, action, category, entity_type, entity_id)
+        values ($1, 'x', 'booking', 'booking', gen_random_uuid())`, [a.id])
+    } finally {
+      await owner.query('rollback').catch(() => {})
+      await owner.end()
+    }
+  })
+
+  // ── Every table's changes recorded, or deliberately not (20261210000100) ──
+  // A new table fails this until someone decides: a trigger and a column list,
+  // or a line here saying why not.
+  const EXEMPT_FROM_RECORDING: Record<string, string> = {
+    // Reference data and caches, the same for everyone
+    airlines: 'reference', airports: 'reference', cities: 'reference', countries: 'reference', regions: 'reference',
+    search_fares: 'cache', amadeus_session: 'cache', commercial_coverage: 'derived', deal_code_coverage: 'derived', coverage_state: 'derived',
+    schema_migrations: 'migrations', rate_limits: 'counters', credit_note_counters: 'counters', expense_claim_counters: 'counters',
+    // Sign-in: recorded as auth.* events (app/lib/auth/flows.ts), never with the secrets these hold
+    accounts: 'auth events', sessions: 'auth events', auth_tokens: 'auth events', auth_attempts: 'auth events',
+    signin_challenges: 'auth events', provider_credentials: 'platform.provider_credentials_saved',
+    // Business records with their own events and reasons (app/lib/audit/actions.ts)
+    bookings: 'booking.* events', approvals: 'approval.* events', price_quotes: 'part of booking.requested',
+    expense_claims: 'expense_claim.* events', expense_receipts: 'part of the expense line', refunds: 'refund.* events',
+    refund_attachments: 'part of refund.*', policy_rules: 'policy.rules_saved (one entry per version)',
+    // The log and its own settings
+    audit_log: 'the log itself', audit_config_columns: 'changed only by migrations',
+  }
+
+  it('every table either records its changes or says why not', async () => {
+    const tables = await rows<{ t: string; recorded: boolean }>(`
+      select c.relname as t,
+             exists (select 1 from pg_trigger g where g.tgrelid = c.oid and g.tgname = 'audit_record_change') as recorded
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind in ('r', 'p') order by 1`)
+    const undecided = tables.filter(x => !x.recorded && !(x.t in EXEMPT_FROM_RECORDING)).map(x => x.t)
+    const both = tables.filter(x => x.recorded && x.t in EXEMPT_FROM_RECORDING).map(x => x.t)
+    expect(undecided).toEqual([])
+    expect(both).toEqual([])
+    // A recorded table with no listed columns would record only that rows came and went.
+    const unlisted = await rows<{ t: string }>(`
+      select c.relname as t from pg_trigger g join pg_class c on c.oid = g.tgrelid
+       where g.tgname = 'audit_record_change'
+         and not exists (select 1 from audit_config_columns a where a.table_name = c.relname and a.mode <> 'key')
+         and c.relname not in ('employee_permissions')`)
+    expect(unlisted).toEqual([])
+  })
+
+  it('a change is recorded with only its listed columns, personal ones as "changed", the TMC\'s apart', async () => {
+    const owner = new pg.Client({ connectionString: testOwnerUrl() })
+    await owner.connect()
+    try {
+      await owner.query('begin')
+      const { rows: [tmc] } = await owner.query(`insert into tmcs (name) values ('Recording test TMC') returning id`)
+      const { rows: [client] } = await owner.query(`insert into clients (name, tmc_id) values ('Recording test', $1) returning id`, [tmc.id])
+      const { rows: [{ s }] } = await owner.query(`select coalesce(max(seq), 0) as s from audit_log`)
+      await owner.query(`select set_config('app.actor_role', 'tmc_admin', true), set_config('app.request_id', gen_random_uuid()::text, true)`)
+      const { rows: [was] } = await owner.query(`select markup_active as m, guest_bookings_allowed as g from clients where id = $1`, [client.id])
+      await owner.query(`update clients set markup_active = not coalesce(markup_active, false), guest_bookings_allowed = not coalesce(guest_bookings_allowed, false),
+                         email = 'a@b.test', created_at = created_at where id = $1`, [client.id])
+      await owner.query(`update clients set created_at = created_at where id = $1`, [client.id])
+      const { rows: entries } = await owner.query(`
+        select action, category, visibility, actor_role, request_id is not null as has_request, metadata->'changes' as changes
+          from audit_log where seq > $1 and entity_id = $2 order by visibility`, [s, client.id])
+      expect(entries).toEqual([
+        { action: 'record.updated', category: 'settings', visibility: 'client', actor_role: 'tmc_admin', has_request: true,
+          changes: { guest_bookings_allowed: { from: was.g, to: !was.g }, email: 'changed' } },
+        { action: 'record.updated', category: 'settings', visibility: 'tmc', actor_role: 'tmc_admin', has_request: true,
+          changes: { markup_active: { from: was.m, to: !was.m } } },
+      ])
+
+      // Housekeeping is not recorded: still the creation (its company part and
+      // its TMC part, both with defaults set) and the two above.
+      await owner.query(`set local cbt.audit_maintenance = 'on'`)
+      await owner.query(`update clients set guest_bookings_allowed = false where id = $1`, [client.id])
+      const { rows: [{ n }] } = await owner.query(`select count(*)::int as n from audit_log where entity_id = $1`, [client.id])
+      expect(n).toBe(4)
+    } finally {
+      await owner.query('rollback').catch(() => {})
+      await owner.end()
+    }
   })
 })
