@@ -1,6 +1,6 @@
 import { getPool } from './pool'
 import type { Queryable } from './sql'
-import { currentContext, contextValues } from './context'
+import { currentContext, contextValues, actorValues } from './context'
 
 // ── transaction ──────────────────────────────────────────────────────────────
 // Runs a callback on ONE connection inside BEGIN/COMMIT. Any throw -- from a
@@ -42,8 +42,9 @@ export async function transaction<T>(
     // The request's tenant, for row-level security (app/lib/db/context.ts),
     // local to this transaction like the settings below.
     await client.query(
-      "select set_config('app.scope', $1, true), set_config('app.tmc_id', $2, true), set_config('app.client_id', $3, true)",
-      contextValues(currentContext()))
+      "select set_config('app.scope', $1, true), set_config('app.tmc_id', $2, true), set_config('app.client_id', $3, true), " +
+        "set_config('app.user_id', $4, true), set_config('app.actor_role', $5, true), set_config('app.request_id', $6, true)",
+      [...contextValues(currentContext()), ...actorValues(currentContext())])
 
     // set_config's third argument `true` makes the setting local to this
     // transaction: discarded on COMMIT or ROLLBACK, so it cannot leak onto the

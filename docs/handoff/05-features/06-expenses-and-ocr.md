@@ -188,8 +188,20 @@ correct arithmetic and a real GSTIN." So it gathers evidence, strongest first:
 | **Duplicates** (hard facts) | same file (SHA-256); the same bill photographed again (perceptual hash); same GSTIN + invoice number; same merchant, date and amount (yours: bad; a colleague's: "a shared bill claimed twice?"); several bills from one place on one day, each under the cap |
 | **The file's history** | made by AI (C2PA); last saved by an editor; PDF changed after creation; no camera data (info only: WhatsApp strips it); photo taken before the bill's date |
 | **The figures** | a GSTIN that fails its check digit or names another state; totals that do not add up |
-| **Trip context** | dated outside the trip; a bill from a state the trip did not go to; timed after the traveller's flight had left that state |
+| **Trip context** | dated outside the trip; a bill from a state the trip did not go to; timed after the traveller's flight had left that state (needs the bill's time, which the reader does not extract yet) |
 | **Behaviour** | N times this person's usual amount in the category; several no-receipt expenses just under the receipt limit; invoice numbers from one seller running in sequence across weeks ("one bill pad") |
+
+**Where the trip checks get their data**
+([tripContext.ts](../../../app/lib/expenses/tripContext.ts), wired on
+9 December 2026; before that they were written and tested but never given a
+trip): when an expense is on a trip, the trip's own bookings give its dates
+(first departure to the arrival home; a trip that doesn't fly home has an
+open end, so the stay after a one-way flight is not "outside the trip"), its
+flights, and the states it touched (an Indian airport's state is in
+`airports.terms_search`). "N times the usual" uses the median of the
+person's approved expenses in the category (at least 5). The signals are
+worked out when the expense is saved, so a booking changed later shows up on
+the expense's next save.
 
 A perceptual hash (dHash): shrink to 9×8 grey cells, one bit per cell for
 "brighter than its right neighbour". Two photos of the same bill differ by a
@@ -238,6 +250,17 @@ them to the claimant "would only teach how to get past them".
 
 ## Claims, review and payback
 
+- **One claim, one trip** (since 9 December 2026). An expense belongs to a
+  trip or to none, as a flight can be booked without a trip. The Expenses
+  page groups unsubmitted expenses by trip ("Claim this trip"; "Not on a
+  trip" last), the trip page has a "Claim this trip" button
+  (`/expenses?trip=<id>`), and the server refuses a claim mixing trips. The
+  claim takes its expenses' trip, and both claim pages show it
+  ([tripSummary.ts](../../../app/lib/expenses/tripSummary.ts),
+  [TripPanel.tsx](../../../app/components/expenses/TripPanel.tsx)): its
+  dates, every flight booked for it through the tool, and flights plus
+  expenses as the trip's cost. Flights are paid by the company until a
+  credit-limit ledger exists, so they are shown, never paid back.
 - **Submit** several draft expenses as one claim; it is numbered
   `EXP/<financial year>/<n>` per client from `expense_claim_counters`, inside
   the submit transaction (no gaps, no duplicates). Claim statuses:

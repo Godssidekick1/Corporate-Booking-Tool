@@ -218,8 +218,8 @@ d('refresh fare after a long wait', () => {
     await exec(db, sql`update approvals set status = 'superseded', actioned_at = now(),
       decision_note = 'The fare rose from ₹10,922 to ₹10,956 and is now outside the travel policy, so it went back to the traveller to ask for approval again.'
       where id = ${step.id}`)
-    await exec(db, sql`insert into audit_log (action, entity_type, entity_id, client_id, metadata)
-      values ('booking.returned_to_traveller', 'booking', ${id}, ${a.corpAdmin.client_id}, ${JSON.stringify({ previousTotal: 10921.9, newTotal: 10956.1 })}::jsonb)`)
+    await exec(db, sql`insert into audit_log (action, category, entity_type, entity_id, client_id, metadata)
+      values ('booking.returned_to_traveller', 'booking', 'booking', ${id}, ${a.corpAdmin.client_id}, ${JSON.stringify({ previousTotal: 10921.9, newTotal: 10956.1 })}::jsonb)`)
 
     // Run as a migration runs: by the owner (the app's login cannot alter tables).
     const owner = new pg.Client({ connectionString: testOwnerUrl() })

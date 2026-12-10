@@ -47,6 +47,9 @@ const GST_STATE_CODES: Record<string, string> = {
 
 const STATE_BY_GST_CODE = new Map(Object.entries(GST_STATE_CODES).map(([state, code]) => [code, state]))
 
+// Every state and union territory, by the names above.
+export const INDIAN_STATE_NAMES: readonly string[] = Object.keys(GST_STATE_CODES)
+
 export function stateForGstCode(code: string): string | null {
   return STATE_BY_GST_CODE.get(code) ?? null
 }

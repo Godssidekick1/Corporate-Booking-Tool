@@ -26,6 +26,8 @@ export function csvResponse(table: ReportTable, name: string): Response {
   return new Response(`﻿${tableCsv(table)}`, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
+      // How many rows left the system: recorded by route() (data.exported).
+      'X-Row-Count': String(table.rows.length),
       'Content-Disposition': `attachment; filename="${safe}.csv"`,
     },
   })

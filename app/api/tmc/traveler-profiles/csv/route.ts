@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { authoriseClient } from '../route'
+import { recordStandalone } from '@/app/lib/audit/record'
 import { NextRequest } from 'next/server'
 import { db } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
@@ -97,6 +98,8 @@ export const GET = route(async (req: NextRequest) => {
   return new Response(csv, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
+      // How many rows left the system: recorded by route() (data.exported).
+      'X-Row-Count': String(rows.length),
       'Content-Disposition': `attachment; filename="${filename}"`,
     },
   })
@@ -233,5 +236,11 @@ export const POST = route(async (req: NextRequest) => {
     updated++
   }
 
+  // One entry for the upload; each profile it changed has its own (the
+  // employees table records changes: 20261210000100).
+  await recordStandalone('data.imported', {
+    entityType: 'client', entityId: clientId, clientId,
+    metadata: { import: 'traveller_profiles', rows: rows.length, updated, failed: errors.length },
+  })
   return Response.json({ ok: true, updated, skipped: errors.length, errors: errors.slice(0, 50) })
 })

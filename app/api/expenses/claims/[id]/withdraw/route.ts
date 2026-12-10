@@ -5,7 +5,7 @@ import { route } from '@/app/lib/http/handler'
 import { isUuid } from '@/app/lib/book/bookingActor'
 import * as expenses from '@/app/lib/repositories/expenses'
 import * as approvals from '@/app/lib/repositories/approvals'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { expenseCaller } from '@/app/lib/expenses/access'
 
 // ── POST /api/expenses/claims/[id]/withdraw ──────────────────────────────────
@@ -25,8 +25,8 @@ export const POST = route(async (_req: NextRequest, { params }: { params: Promis
   const done = await transaction(async tx => {
     if (!(await expenses.withdraw(tx, caller.me.client_id, caller.me.id, id))) return false
     await approvals.supersedePendingForClaim(tx, id)
-    await audit.append(tx, {
-      action: 'expense_claim.withdrawn', entityType: 'expense_claim', entityId: id, userId: user.id, clientId: caller.me.client_id,
+    await record(tx, 'expense_claim.withdrawn', {
+      entityType: 'expense_claim', entityId: id, clientId: caller.me.client_id,
       metadata: { claim_no: claim.claim_no },
     })
     return true

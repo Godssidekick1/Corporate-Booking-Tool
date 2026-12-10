@@ -190,6 +190,8 @@ Each folder is a URL under `/api`. The full list with methods is in the
 |---|---|
 | **[resolveApprovalTier.ts](../../app/lib/approval-engine/resolveApprovalTier.ts)** (660 lines) | Which chain applies, who approves each tier, `startApprovalForBooking/Trip/Claim`, `advanceApprovalChain` |
 | [linkedApprovalTemplates.ts](../../app/lib/approval-engine/linkedApprovalTemplates.ts) | Templates and their tiers |
+| [decideApproval.ts](../../app/lib/approval-engine/decideApproval.ts) | Deciding one approval: shared by the single decision and the bulk one |
+| [queueFilter.ts](../../app/lib/approval-engine/queueFilter.ts), [bulkDecision.ts](../../app/lib/approval-engine/bulkDecision.ts) | The queue's search, filters and sort from the URL; what may be decided in bulk |
 | [categories.ts](../../app/lib/approval-engine/categories.ts) | air / hotel / misc / trip / expense |
 | [escalate.ts](../../app/lib/approval-engine/escalate.ts), [escalationTimer.ts](../../app/lib/approval-engine/escalationTimer.ts) | Passing overdue approvals to the manager, on a timer |
 
@@ -218,6 +220,7 @@ Each folder is a URL under `/api`. The full list with methods is in the
 | [fileEvidence.ts](../../app/lib/expenses/fileEvidence.ts) | EXIF, PNG text, PDF producer and edits, C2PA (AI) markers |
 | [imageHash.ts](../../app/lib/expenses/imageHash.ts), [inspectUpload.ts](../../app/lib/expenses/inspectUpload.ts) | Perceptual hash; the server's own reading of the uploaded bytes |
 | **[riskSignals.ts](../../app/lib/expenses/riskSignals.ts)** | Duplicates, authenticity, figures, trip context, behaviour |
+| [tripContext.ts](../../app/lib/expenses/tripContext.ts), [tripSummary.ts](../../app/lib/expenses/tripSummary.ts) | A trip from its bookings, for the trip checks; the trip on a claim (dates, flights, whole cost) |
 | [alcohol.ts](../../app/lib/expenses/alcohol.ts) | Pure: the bill's items, alcohol found by words and VAT, what comes out; run in the browser and again on the server |
 | [assess.ts](../../app/lib/expenses/assess.ts), [expensePolicy.ts](../../app/lib/expenses/expensePolicy.ts), [saveItem.ts](../../app/lib/expenses/saveItem.ts) | Server assessment on save; limits from the policy group |
 | money.ts, categories.ts, itemInput.ts, views.ts, access.ts, today.ts | Paise maths, the nine categories and the category guess, input validation, who sees what |

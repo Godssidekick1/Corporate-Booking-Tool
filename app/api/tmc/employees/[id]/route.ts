@@ -6,7 +6,7 @@ import { db, transaction } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
 import * as clients from '@/app/lib/repositories/clients'
 import * as accounts from '@/app/lib/repositories/accounts'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { route } from '@/app/lib/http/handler'
 import { CLIENT_ROLES, CLIENT_ROLE_LABEL, isClientRole, type ClientRole } from '@/app/lib/clients/roles'
 
@@ -157,9 +157,8 @@ export const PATCH = route(async (
     const updated = Object.keys(update).length ? await employees.applyReportingEdit(tx, id, update) : null
     if (role !== undefined) {
       await employees.setRole(tx, id, role)
-      await audit.append(tx, {
-        action: 'employee.role_changed', entityType: 'employee', entityId: id, userId: user.id,
-        clientId, tmcId: auth.tmcId, metadata: { from: target.role, to: role },
+      await record(tx, 'employee.role_changed', {
+        entityType: 'employee', entityId: id, clientId, tmcId: auth.tmcId, metadata: { from: target.role, to: role },
       })
     }
     return { lastAdmin: false as const, updated }

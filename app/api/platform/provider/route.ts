@@ -5,7 +5,7 @@ import { credentialsProblem, describeProvider, saveProviderCredentials } from '@
 import { hasSecretKey, SecretKeyMissing } from '@/app/lib/crypto/secretBox'
 import { db } from '@/app/lib/db'
 import { onSystem } from '@/app/lib/db/systemScope'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 
 // ── /api/platform/provider ───────────────────────────────────────────────────
 // The flight provider account (Amadeus): base URL, client code, user name and
@@ -50,9 +50,9 @@ export const PUT = route(async (req: NextRequest) => {
     updatedBy: check.admin.userId,
   })
   // What changed, never the values of the secrets.
-  await audit.append(onSystem(db), {
-    action: 'platform.provider_credentials_saved', entityType: 'provider_credentials', entityId: ENTITY_ID,
-    userId: check.admin.userId,
+  await record(onSystem(db), 'platform.provider_credentials_saved', {
+    entityType: 'provider_credentials', entityId: ENTITY_ID,
+    actorId: check.admin.userId,
     metadata: {
       from: before.source,
       base_url_changed: before.baseUrl !== String(body.baseUrl).trim(),

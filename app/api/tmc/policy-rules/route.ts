@@ -4,7 +4,9 @@ import * as employees from '@/app/lib/repositories/employees'
 import { route } from '@/app/lib/http/handler'
 import { requireTmcPermission } from '@/app/lib/permissions/requireTmcPermission'
 import { NextRequest } from 'next/server'
-import { db } from '@/app/lib/db'
+import { db, transaction } from '@/app/lib/db'
+import { record } from '@/app/lib/audit/record'
+import { ruleChanges } from '@/app/lib/audit/ruleChanges'
 import { checkLimits, type LimitValue } from '@/app/lib/policy/checkLimits'
 
 // ── GET /api/tmc/policy-rules?groupId=<uuid> ──────────────────────────────
@@ -184,8 +186,16 @@ export const POST = route(async (req: NextRequest) => {
     return Response.json({ ok: false, error: problems.map(p => p.message).join(' ') }, { status: 400 })
   }
 
-  // One statement, so the new version lands whole or not at all.
-  await policy.insertRules(db, newRows)
+  // One statement, so the new version lands whole or not at all; its audit
+  // entry (only the limits that changed) commits with it.
+  const before = currentVersion > 0 ? await policy.rulesAtVersion(db, policyGroupId, currentVersion) : []
+  await transaction(async tx => {
+    await policy.insertRules(tx, newRows)
+    await record(tx, 'policy.rules_saved', {
+      entityType: 'policy_group', entityId: policyGroupId, tmcId: group.tmc_id, clientId: null,
+      metadata: { from_version: currentVersion, to_version: currentVersion + 1, changes: ruleChanges(before, newRows) },
+    })
+  })
 
   return Response.json({ ok: true, newVersion: currentVersion + 1 })
 })

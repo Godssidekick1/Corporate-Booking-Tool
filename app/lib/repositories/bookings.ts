@@ -422,6 +422,16 @@ export type HeldQuote = Pick<Row<'price_quotes'>,
   | 'pricing_key' | 'provider' | 'result_index' | 'search_key'
 > & { fare_conditions: FareConditions | null; fare_rules: FareRules | null }
 
+// The traveller's live booking already made from this priced fare (the
+// provider's ReferenceNo), so the same fare never becomes a second booking.
+export async function liveForReference(db: Queryable, employeeId: string, referenceNo: string): Promise<{ id: string } | null> {
+  return maybeOne(db, sql`
+    select id from bookings
+    where employee_id = ${employeeId} and provider_order_id = ${referenceNo}
+      and status not in ('cancelled', 'failed', 'rejected')
+    order by created_at limit 1`)
+}
+
 export async function heldQuote(db: Queryable, amadeusKey: string, referenceNo: string): Promise<HeldQuote | null> {
   return maybeOne<HeldQuote>(db, sql`
     select id, airline_components, commercials, sell_total, employee_id, priced_by, expires_at, fare_conditions, fare_rules,

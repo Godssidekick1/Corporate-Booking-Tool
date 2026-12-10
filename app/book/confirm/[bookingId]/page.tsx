@@ -411,6 +411,11 @@ export default function ConfirmBookingPage() {
     : null
   const moved = priceMove && Math.abs(priceMove.now - priceMove.then) >= 1 ? priceMove : null
   const inrText = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
+  // Needed approval (or was out of policy) and has been approved: the verdict
+  // card says so, rather than repeating the booking-time verdict.
+  const approvedOverride = latestApproval?.status === 'approved'
+    && (booking.policy_verdict === 'amber' || booking.policy_verdict === 'red')
+    && ['approved', 'held', 'ticketed'].includes(booking.status)
 
   return (
     <div style={s.page}>
@@ -569,7 +574,35 @@ export default function ConfirmBookingPage() {
               keep their own spacing, so the column adds none. */}
           <aside className={lay.side} style={{ gap: 0 }}>
           {/* ── Policy verdict ───────────────────────────────────────── */}
-          {booking.policy_verdict && (
+          {/* Approved after all (user, 2026-12-09): a fare that needed approval,
+              or was out of policy, and was then approved reads as approved, by
+              whom and with their note. What it was at booking stays below, as
+              the record of why it went for approval. */}
+          {approvedOverride && booking.policy_verdict && (
+            <div style={{ ...s.verdictCard, background: VERDICT_META.green.bg, borderColor: VERDICT_META.green.border }}>
+              <div style={s.verdictHeader}>
+                <span style={{ ...s.verdictDot, background: VERDICT_META.green.color }} />
+                <span style={{ ...s.verdictLabel, color: VERDICT_META.green.color }}>
+                  Approved{latestApproval?.approverName ? ` by ${latestApproval.approverName}` : ''}
+                </span>
+              </div>
+              {latestApproval?.decision_note && (
+                <p style={{ ...s.approverNoteText, color: '#14532D', margin: '6px 0 0' }}>“{latestApproval.decision_note}”</p>
+              )}
+              <p style={s.wasVerdict}>
+                Booked as {VERDICT_META[booking.policy_verdict].label.toLowerCase()}
+                {(booking.policy_verdict_detail?.breaches?.length ?? 0) > 0 ? ':' : '.'}
+              </p>
+              {(booking.policy_verdict_detail?.breaches?.length ?? 0) > 0 && (
+                <ul style={{ ...s.verdictList, marginTop: 2 }}>
+                  {booking.policy_verdict_detail!.breaches!.map((b, i) => (
+                    <li key={i} style={{ ...s.verdictListItem, color: '#4B5563' }}>{breachLine(b)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {!approvedOverride && booking.policy_verdict && (
             <div style={{
               ...s.verdictCard,
               background: VERDICT_META[booking.policy_verdict].bg,
@@ -823,7 +856,7 @@ export default function ConfirmBookingPage() {
 
           {booking.status === 'approved' && (
             <>
-              {latestApproval?.decision_note && (
+              {latestApproval?.decision_note && !approvedOverride && (
                 <div style={s.approverNoteCard}>
                   <p style={s.approverNoteLabel}>
                     Note from {latestApproval.approverName ?? 'your approver'}
@@ -889,6 +922,7 @@ const s: Record<string, React.CSSProperties> = {
   verdictLabel: { fontSize: '13px', fontWeight: 700 },
   verdictList: { margin: '8px 0 0', paddingLeft: '18px', display: 'flex', flexDirection: 'column' as const, gap: '4px' },
   verdictListItem: { fontSize: '12px', lineHeight: 1.5 },
+  wasVerdict: { fontSize: '12px', color: '#4B5563', margin: '8px 0 0' },
 
   card: { background: '#fff', border: '1px solid #E5E7EB', borderRadius: '14px', padding: '20px', marginBottom: '16px' },
   cardTitle: { fontSize: '14px', fontWeight: 600, color: '#111827', margin: 0 },

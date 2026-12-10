@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { requireTmcPermission, getAccessibleClientIds } from '@/app/lib/permissions/requireTmcPermission'
+import { maskPassport } from '@/app/lib/privacy/passport'
 import { parsePageParams, pagedResponse } from '@/app/lib/pagination'
 import { NextRequest } from 'next/server'
 import { db } from '@/app/lib/db'
@@ -67,7 +68,8 @@ export const GET = route(async (req: NextRequest) => {
     const trips = await bookings.tripCountsFor(db, rows.map(e => e.id))
     return Response.json({
       ...pagedResponse(
-        rows.map(e => ({ ...e, trips: trips.get(e.id) ?? 0, profileComplete: Boolean(e.traveler_profile?.dateOfBirth) })),
+        // Passport numbers masked: the full one is a recorded "Show" (app/lib/privacy/passport.ts).
+        rows.map(e => maskPassport({ ...e, trips: trips.get(e.id) ?? 0, profileComplete: Boolean(e.traveler_profile?.dateOfBirth) })),
         total,
         params
       ),
@@ -96,7 +98,7 @@ export const GET = route(async (req: NextRequest) => {
 
   return Response.json({
     ...pagedResponse(
-      rows.map(e => ({
+      rows.map(e => maskPassport({
         ...e,
         trips: tripsByEmployee.get(e.id) ?? 0,
         // A profile with no date of birth can't produce a valid passenger record,

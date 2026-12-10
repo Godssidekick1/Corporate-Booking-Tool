@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { requireUser } from '@/app/lib/auth/session'
 import { db, transaction } from '@/app/lib/db'
 import * as refunds from '@/app/lib/repositories/refunds'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { refundCaller } from '@/app/lib/refunds/access'
 import { computeFor, type FrozenLines } from '@/app/lib/refunds/panel'
 import { DEDUCTIONS, type DeductionKey } from '@/app/lib/refunds/compute'
@@ -89,9 +89,8 @@ export const POST = route(async (req: NextRequest, { params }: { params: Promise
       refundDate, mode, remark, by: user.id,
     })
     if (!done) return null
-    await audit.append(tx, {
-      action: 'refund.processed', entityType: 'refund', entityId: d.id, userId: user.id,
-      clientId: d.client_id, tmcId: caller.tmcId,
+    await record(tx, 'refund.processed', {
+      entityType: 'refund', entityId: d.id, clientId: d.client_id, tmcId: caller.tmcId,
       metadata: {
         booking_id: d.booking_id, ticket_number: d.ticket_number, credit_note_no: done.creditNoteNo,
         refund_amount: computation.result.refundAmount, edited: Object.keys(overrides),

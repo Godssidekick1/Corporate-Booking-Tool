@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { requireUser } from '@/app/lib/auth/session'
 import { db, transaction } from '@/app/lib/db'
 import * as refunds from '@/app/lib/repositories/refunds'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { refundCaller } from '@/app/lib/refunds/access'
 import { route } from '@/app/lib/http/handler'
 import { isUuid } from '@/app/lib/book/bookingActor'
@@ -29,9 +29,8 @@ export const POST = route(async (req: NextRequest, { params }: { params: Promise
 
   const ok = await transaction(async tx => {
     if (!(await refunds.reject(tx, d.id, caller.tmcId, reason, user.id))) return false
-    await audit.append(tx, {
-      action: 'refund.rejected', entityType: 'refund', entityId: d.id, userId: user.id,
-      clientId: d.client_id, tmcId: caller.tmcId,
+    await record(tx, 'refund.rejected', {
+      entityType: 'refund', entityId: d.id, clientId: d.client_id, tmcId: caller.tmcId,
       metadata: { booking_id: d.booking_id, ticket_number: d.ticket_number, reason },
     })
     return true

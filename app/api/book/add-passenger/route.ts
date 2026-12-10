@@ -1,6 +1,6 @@
 import { resolveActor, refuse } from '@/app/lib/book/bookingActor'
 import { POLICY_REASONS, reasonProblem } from '@/app/lib/book/policyReasons'
-import * as audit from '@/app/lib/repositories/audit'
+import { record, recordStandalone } from '@/app/lib/audit/record'
 import { requireUser } from '@/app/lib/auth/session'
 import { db } from '@/app/lib/db'
 import * as trips from '@/app/lib/repositories/trips'
@@ -254,6 +254,22 @@ export const POST = route(async (req: NextRequest) => {
       error: 'This price is no longer held. Please go back and price this flight again.',
       code: 'QUOTE_EXPIRED',
     }, { status: 409 })
+  }
+
+  // ── One priced fare, one booking (user, 2026-12-09) ─────────────────────────
+  // The passengers page submitted again (Back from the confirm page) sent the
+  // same fare a second time: the airline got the passengers twice and a second
+  // booking was made, without the trip (cleared after the first). A fare that
+  // already has a live booking for this traveller returns THAT booking; nothing
+  // is sent to the airline again.
+  // A round trip's return is sent as its own request and is not checked here.
+  const already = (body as { pair?: { role?: string } }).pair?.role === 'second' ? null : await bookings.liveForReference(db, employee.id, referenceNo)
+  if (already) {
+    await recordStandalone('booking.duplicate_prevented', {
+      entityType: 'booking', entityId: already.id, subjectEmployeeId: employee.id, clientId,
+      metadata: { reference_no: referenceNo },
+    })
+    return Response.json({ ok: true, bookingId: already.id, alreadyBooked: true })
   }
 
   // What the airline said about this fare when it was priced. The request's
@@ -550,6 +566,28 @@ export const POST = route(async (req: NextRequest) => {
       }, { status: 500 })
     }
 
+    // The request, in the audit trail: what was asked for, how policy judged it,
+    // who booked it for whom. Its own write: the booking already stands.
+    {
+      const first = (itinerary as FlatFlightResult | undefined)?.journeys?.[0] ?? (itinerary as FlatFlightResult | undefined)
+      await recordStandalone('booking.requested', {
+        entityType: 'booking', entityId: booking.id, subjectEmployeeId: employee.id, clientId,
+        metadata: {
+          route: first?.origin?.code && first?.destination?.code ? `${first.origin.code}-${first.destination.code}` : null,
+          departs: first?.origin?.dateTime ?? null,
+          sell_total: sellGrandTotal,
+          verdict: policyVerdict,
+          reason_code: policyReason?.code ?? null,
+          reason_note: policyReason?.note ?? null,
+          booked_via: actor.actor.via,
+          trip_id: tripId ?? null,
+          purpose: personal ? 'personal' : 'business',
+          for_guest: forGuest,
+          pair: pair?.role ?? null,
+        },
+      })
+    }
+
     // Resolve whether a human approval tier is required. If not, flip the
     // booking straight to 'approved' so /api/book/booking's gate lets it
     // through immediately. requiresApproval is false for three distinct
@@ -585,9 +623,8 @@ export const POST = route(async (req: NextRequest) => {
       await bookings.setStatus(db, booking.id, 'approved')
       if (deskReason) {
         try {
-          await audit.append(db, {
-            action: 'booking.desk_override', entityType: 'booking', entityId: booking.id, userId: user.id,
-            clientId, tmcId: user.employee?.tmcId ?? null,
+          await record(db, 'booking.desk_override', {
+            entityType: 'booking', entityId: booking.id, subjectEmployeeId: employee.id, clientId, tmcId: user.employee?.tmcId ?? null,
             metadata: { verdict: policyVerdict, reason_code: deskReason.code, reason_note: deskReason.note },
           })
         } catch (auditErr) {

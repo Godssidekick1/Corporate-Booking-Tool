@@ -1,7 +1,7 @@
 import type { Queryable } from '@/app/lib/db'
 import { transaction } from '@/app/lib/db/transaction'
 import * as approvals from '@/app/lib/repositories/approvals'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 
 // ── escalateDueApprovals ─────────────────────────────────────────────────────
 // An approval that has waited past its company's limit
@@ -35,8 +35,8 @@ export async function escalateDueApprovals(db: Queryable, now: Date = new Date()
       const manager = await approvals.escalationTarget(tx, row)
       if (!manager) {
         run.kept++
-        await audit.append(tx, {
-          action: 'approval.escalation_kept', entityType: 'approval', entityId: row.id, userId: null,
+        await record(tx, 'approval.escalation_kept', {
+          entityType: 'approval', entityId: row.id, actorId: null,
           clientId: row.client_id, metadata: { approver_id: row.approver_id, why: 'no manager to pass it to' },
         })
         return
@@ -44,8 +44,8 @@ export async function escalateDueApprovals(db: Queryable, now: Date = new Date()
 
       const next = await approvals.escalate(tx, row, manager)
       run.escalated++
-      await audit.append(tx, {
-        action: 'approval.escalated', entityType: 'approval', entityId: row.id, userId: null,
+      await record(tx, 'approval.escalated', {
+        entityType: 'approval', entityId: row.id, actorId: null,
         clientId: row.client_id, metadata: { from: row.approver_id, to: manager, new_approval_id: next },
       })
     })

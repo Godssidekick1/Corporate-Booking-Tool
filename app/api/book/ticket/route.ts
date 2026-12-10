@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { actingTraveller } from '@/app/lib/book/bookingActor'
+import { recordStandalone } from '@/app/lib/audit/record'
 import { amadeus, AmadeusError } from '@/app/lib/amadeus/client'
 import { providerFailure, outcomeUnknown } from '@/app/lib/book/providerErrors'
 import { airlinePnrFrom } from '@/app/lib/book/airlinePnr'
@@ -184,6 +185,13 @@ export const POST = route(async (req: NextRequest) => {
       await bookingsRepo.markTicketed(db, bookingId, { pnr, ticketNumbers, shareToken, airlinePnr })
     } catch (err) {
       updateError = err
+    }
+
+    if (!updateError) {
+      // How many tickets, not their numbers: those are on the booking.
+      await recordStandalone('booking.ticketed', {
+        entityType: 'booking', entityId: bookingId, metadata: { pnr, tickets: ticketNumbers.filter(Boolean).length },
+      })
     }
 
     if (updateError) {

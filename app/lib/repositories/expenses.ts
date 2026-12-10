@@ -180,6 +180,33 @@ export async function spentInCategory(
       ${excludeId ? sql`and id <> ${excludeId}` : empty}`)
 }
 
+// ── The trip and the person, for the context checks ─────────────────────────
+// The trip's bookings (all of them: tripContext leaves out rejected and
+// cancelled ones) and the search terms of the airports they touch, which name
+// an Indian airport's state. app/lib/expenses/tripContext.ts builds the rest.
+export async function tripBookingsForChecks(db: Queryable, clientId: string, tripId: string): Promise<{ status: string; itinerary: unknown }[]> {
+  return many(db, sql`
+    select status, itinerary from bookings where trip_id = ${tripId} and client_id = ${clientId} order by created_at`)
+}
+
+export async function airportTerms(db: Queryable, codes: readonly string[]): Promise<{ code: string; terms_search: string }[]> {
+  if (codes.length === 0) return []
+  return many(db, sql`select code, terms_search from airports where code = any(${[...codes]})`)
+}
+
+// This person's usual amount in a category: the median of their approved
+// expenses there, and how many there were (the check needs a few to mean
+// anything). This expense itself is left out.
+export async function usualInCategory(
+  db: Queryable, clientId: string, employeeId: string, category: string, excludeId: string | null,
+): Promise<{ median: number | null; count: number }> {
+  return one(db, sql`
+    select percentile_cont(0.5) within group (order by amount)::float8 as median, count(*)::int as count
+    from expense_items
+    where client_id = ${clientId} and employee_id = ${employeeId} and category_code = ${category}
+      and line_status = 'approved' ${excludeId ? sql`and id <> ${excludeId}` : empty}`)
+}
+
 // ── Earlier expenses, for the duplicate checks ───────────────────────────────
 // Candidates only; app/lib/expenses/riskSignals.ts decides. Across EVERY
 // employee of the client: a colleague claiming the same bill is the point.
@@ -264,21 +291,31 @@ export interface SubmitInput {
   itemIds: string[]
   title: string
   purpose: string | null
-  tripId: string | null
   verdict: 'green' | 'amber' | 'red'
 }
+
+// Why a claim could not be made, when it is not a race: the expenses belong
+// to different trips.
+export type SubmitRefusal = 'mixed_trips'
 
 // Turns the employee's chosen drafts into a numbered claim. Run inside a
 // transaction: the drafts are locked first, so the same expense cannot go
 // into two claims at once, and a failure after the number is taken gives it
 // back (numbers stay gap-free, like credit notes). Null when any chosen item
 // is not one of the employee's drafts any more.
-export async function submitClaim(db: Queryable, s: SubmitInput): Promise<ExpenseClaim | null> {
-  const locked = await many<{ id: string; amount: number }>(db, sql`
-    select id, amount from expense_items
+// One claim, one trip (user, 2026-12-08): the claim takes the trip its
+// expenses belong to, and expenses of different trips (or with and without a
+// trip) can't share a claim, so a trip's cost is never split across or mixed
+// into other claims. Null when a draft was changed or claimed meanwhile.
+export async function submitClaim(db: Queryable, s: SubmitInput): Promise<ExpenseClaim | SubmitRefusal | null> {
+  const locked = await many<{ id: string; amount: number; trip_id: string | null }>(db, sql`
+    select id, amount, trip_id from expense_items
     where id = any(${s.itemIds}) and client_id = ${s.clientId} and employee_id = ${s.employeeId} and line_status = 'draft'
     for update`)
   if (locked.length !== new Set(s.itemIds).size) return null
+  const trips = new Set(locked.map(r => r.trip_id))
+  if (trips.size > 1) return 'mixed_trips'
+  const tripId = locked[0]?.trip_id ?? null
   const total = locked.reduce((a, r) => a + Number(r.amount), 0)
 
   const fy = financialYear(new Date())
@@ -290,7 +327,7 @@ export async function submitClaim(db: Queryable, s: SubmitInput): Promise<Expens
 
   const { id } = await one<{ id: string }>(db, sql`
     insert into expense_claims (client_id, employee_id, claim_no, title, purpose, trip_id, total_claimed, policy_verdict, declared_at)
-    values (${s.clientId}, ${s.employeeId}, ${claimNo}, ${s.title}, ${s.purpose}, ${s.tripId}, ${Math.round(total * 100) / 100}, ${s.verdict}, now())
+    values (${s.clientId}, ${s.employeeId}, ${claimNo}, ${s.title}, ${s.purpose}, ${tripId}, ${Math.round(total * 100) / 100}, ${s.verdict}, now())
     returning id`)
   await exec(db, sql`
     update expense_items set claim_id = ${id}, line_status = 'pending', updated_at = now()

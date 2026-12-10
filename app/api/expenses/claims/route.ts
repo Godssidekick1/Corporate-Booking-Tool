@@ -4,7 +4,7 @@ import { db, transaction } from '@/app/lib/db'
 import { route } from '@/app/lib/http/handler'
 import { isUuid } from '@/app/lib/book/bookingActor'
 import * as expenses from '@/app/lib/repositories/expenses'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { startApprovalForClaim } from '@/app/lib/approval-engine/resolveApprovalTier'
 import { expenseCaller } from '@/app/lib/expenses/access'
 import { worstVerdict, type Verdict } from '@/app/lib/expenses/expensePolicy'
@@ -13,6 +13,9 @@ import { worstVerdict, type Verdict } from '@/app/lib/expenses/expensePolicy'
 // Submits some of the employee's unsubmitted expenses as one claim:
 //   { itemIds: string[], title, purpose?, tripId?, declared: true }
 // The employee must declare the receipts genuine and not claimed elsewhere.
+// The claim takes the trip its expenses belong to; expenses of different trips
+// can't share a claim. A tripId, when sent, must be that trip ("Claim this
+// trip" sends it, so a trip's claim can't quietly hold something else).
 //
 // One transaction: the drafts are locked (an expense can't go into two
 // claims), the claim takes the next number for the company's financial year,
@@ -44,15 +47,16 @@ export const POST = route(async (req: NextRequest) => {
     return Response.json({ error: 'That trip is not one of yours.' }, { status: 422 })
   }
 
-  const result = await transaction(async tx => {
+  const result = await transaction(async (tx): Promise<{ claim: expenses.ExpenseClaim; approvalRequired: boolean } | expenses.SubmitRefusal | 'wrong_trip' | null> => {
     // Read the lines' stored assessment for the claim's verdict and flag.
     const items = (await expenses.drafts(tx, me.client_id, me.id)).filter(i => itemIds.includes(i.id))
     if (items.length !== itemIds.length) return null
     const verdict = worstVerdict(items.map(i => ((i.policy_flags as { verdict?: Verdict } | null)?.verdict ?? 'green')))
     const flagged = verdict !== 'green' || items.some(i => ((i.risk as { level?: string } | null)?.level ?? 'ok') !== 'ok')
 
-    const claim = await expenses.submitClaim(tx, { clientId: me.client_id, employeeId: me.id, itemIds, title, purpose, tripId, verdict })
-    if (!claim) return null
+    if (tripId && items.some(i => i.trip_id !== tripId)) return 'wrong_trip'
+    const claim = await expenses.submitClaim(tx, { clientId: me.client_id, employeeId: me.id, itemIds, title, purpose, verdict })
+    if (!claim || typeof claim === 'string') return claim
 
     const outcome = await startApprovalForClaim(tx, {
       claimId: claim.id, clientId: me.client_id, employeeId: me.id, verdict, flagged, mode: me.expense_approval_mode,
@@ -64,13 +68,19 @@ export const POST = route(async (req: NextRequest) => {
       // No approval needed: every line approved now, the claim to reimbursement.
       final = (await expenses.decide(tx, me.client_id, claim.id, items.map(i => ({ itemId: i.id, approve: true, reason: null })))) ?? claim
     }
-    await audit.append(tx, {
-      action: 'expense_claim.submitted', entityType: 'expense_claim', entityId: claim.id, userId: user.id, clientId: me.client_id,
+    await record(tx, 'expense_claim.submitted', {
+      entityType: 'expense_claim', entityId: claim.id, clientId: me.client_id,
       metadata: { claim_no: claim.claim_no, lines: items.length, verdict, flagged, approval_required: outcome.requiresApproval },
     })
     return { claim: final, approvalRequired: outcome.requiresApproval }
   })
 
+  if (result === 'mixed_trips') {
+    return Response.json({ error: 'These expenses belong to different trips. Claim each trip’s expenses together, and expenses without a trip on their own.' }, { status: 422 })
+  }
+  if (result === 'wrong_trip') {
+    return Response.json({ error: 'Some of these expenses are not on this trip. Claim them separately.' }, { status: 422 })
+  }
   if (!result) {
     return Response.json({ error: 'Some of these expenses were changed or already claimed. Refresh and try again.' }, { status: 409 })
   }

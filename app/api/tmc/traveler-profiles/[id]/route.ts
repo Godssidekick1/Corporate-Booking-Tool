@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { authoriseClient } from '../route'
+import { maskPassport } from '@/app/lib/privacy/passport'
 import { NextRequest } from 'next/server'
 import { db } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
@@ -134,5 +135,5 @@ export const PATCH = route(async (
 
   const updated = await employees.applyTravellerEdit(db, id, update)
 
-  return Response.json({ ok: true, employee: updated })
+  return Response.json({ ok: true, employee: updated && maskPassport(updated) })
 })

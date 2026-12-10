@@ -139,6 +139,9 @@ console.log(`cloned ${SOURCE} -> ${TEMPLATE}`)
 const db = new pg.Client({ connectionString: urlFor(TEMPLATE) })
 await db.connect()
 await db.query('begin')
+// Housekeeping on a throwaway copy: the audit trail neither records the scrub's
+// changes nor refuses its rewrite of old entries (20261210000000, 20261210000100).
+await db.query(`set local cbt.audit_maintenance = 'on'`)
 
 // Deterministic per-row fakes for flat personal columns.
 await db.query(`
@@ -217,9 +220,16 @@ for (const [table, column] of [['bookings', 'traveler_snapshot'], ['employees', 
   console.log(`scrubbed ${table}.${column}: ${rows.length} rows`)
 }
 {
+  // The audit log is append-only (20261210000000). This is a throwaway COPY
+  // being anonymised before tests see it: the one place its rows are changed.
+  // (maintenance mode is on for the whole scrub: set after 'begin' above)
+  // Addresses and browsers are personal data too, in columns of their own now.
+  await db.query(`update audit_log set ip = null, user_agent = null where ip is not null or user_agent is not null`)
+  // The address and browser have their own columns now; old rows carried them here.
+  const withoutAddress = v => { const out = { ...v }; delete out.ip; delete out.user_agent; return out }
   const { rows } = await db.query(`select id, metadata as v from audit_log where metadata is not null`)
   for (const row of rows) {
-    await db.query(`update audit_log set metadata = $1::jsonb where id = $2`, [JSON.stringify(scrubEmailsDeep(row.v)), row.id])
+    await db.query(`update audit_log set metadata = $1::jsonb where id = $2`, [JSON.stringify(withoutAddress(scrubEmailsDeep(row.v) ?? {})), row.id])
   }
   console.log(`scrubbed audit_log.metadata: ${rows.length} rows`)
 }

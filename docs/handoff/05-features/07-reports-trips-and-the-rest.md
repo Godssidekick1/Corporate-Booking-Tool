@@ -44,6 +44,19 @@ category `trip`; the verdict is the worst among its bookings. The desk plans
 and submits trips for travellers (`/tmc/book`, `/tmc/trips/[id]`). Hotels and
 cabs inside the sign-off are planned for when they exist.
 
+**Which trip a booking goes into** (since 9 December 2026). The flight search
+asks it for every booking
+([TripChoice.tsx](../../../app/components/book/search/TripChoice.tsx)): just
+this booking, add to a trip being planned, or start a new trip (created when
+the search starts, `resolveTrip`). One's own trips, or the colleague's when
+an admin books for one. "+ Add flight" on a trip (its page, and every live
+trip's card on My trips) arrives with that trip chosen. Every step after the
+search shows the trip in a bar under the steps
+([BookingFlowChrome.tsx](../../../app/book/BookingFlowChrome.tsx)), with
+"Change trip" until the passengers step creates the booking. The choice
+travels in sessionStorage with whose trip it is (`flowStorage.setTripId`),
+and `add-passenger` refuses a trip that isn't the traveller's.
+
 ## Onboarding: how tenants and people come to exist
 
 **Files:** [app/lib/onboarding/](../../../app/lib/onboarding/).

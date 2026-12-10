@@ -247,10 +247,19 @@ export default function TripWorkspace({ tripId, home, backHref, backLabel }: {
       <section style={s.card}>
         <div style={s.cardHead}>
           <h2 style={s.cardTitle}>Expenses</h2>
-          {mine && live && <a href={`/expenses/new?trip=${tripId}`} style={{ ...s.primaryBtn, textDecoration: 'none' }}>+ Add expense</a>}
+          <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {/* One claim for the trip's unsubmitted expenses (user, 2026-12-08):
+                Expenses opens it with this trip's expenses and nothing else. */}
+            {mine && (ws.expenses ?? []).some(e => e.line_status === 'draft') && (
+              <a href={`/expenses?trip=${tripId}`} style={{ ...s.claimBtn, textDecoration: 'none' }}>
+                Claim this trip ({ws.expenses.filter(e => e.line_status === 'draft').length})
+              </a>
+            )}
+            {mine && live && <a href={`/expenses/new?trip=${tripId}`} style={{ ...s.primaryBtn, textDecoration: 'none' }}>+ Add expense</a>}
+          </span>
         </div>
         {(ws.expenses ?? []).length === 0
-          ? <p style={s.empty}>{mine ? 'No expenses added against this trip yet. Add taxis, meals and the like as you spend; claim them from Expenses.' : 'No expenses added against this trip.'}</p>
+          ? <p style={s.empty}>{mine ? 'No expenses added against this trip yet. Add taxis, meals and the like as you spend, then claim the trip.' : 'No expenses added against this trip.'}</p>
           : (
             <ul style={s.flights}>
               {ws.expenses.map(e => (
@@ -461,6 +470,7 @@ const s: Record<string, React.CSSProperties> = {
   empty: { fontSize: 12.5, color: '#9CA3AF', margin: 0 },
   primaryBtn: { height: 32, padding: '0 14px', background: '#000835', color: '#fff', fontSize: 12.5, fontWeight: 600, border: 'none', borderRadius: 8, cursor: 'pointer' },
   ghostBtn: { height: 32, padding: '0 12px', background: '#fff', color: '#166534', fontSize: 12.5, fontWeight: 600, border: '1px solid #BBF7D0', borderRadius: 8, cursor: 'pointer' },
+  claimBtn: { display: 'inline-flex', alignItems: 'center', height: 32, padding: '0 12px', background: '#fff', color: '#111827', fontSize: 12.5, fontWeight: 600, border: '1px solid #D1D5DB', borderRadius: 8, cursor: 'pointer' },
   cancelBtn: { height: 32, padding: '0 12px', background: '#fff', color: '#374151', fontSize: 12.5, border: '1px solid #D1D5DB', borderRadius: 8, cursor: 'pointer' },
   linkBtn: { background: 'none', border: 'none', color: '#000835', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', padding: 0 },
   grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px 16px' },

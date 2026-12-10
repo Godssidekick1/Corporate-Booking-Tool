@@ -40,7 +40,7 @@ async function upload(as: { id: string }, bytes: Buffer, name = 'bill.pdf', qual
   return { status: res.status, json: (await res.json()) as { receipt?: { id: string }; error?: string } }
 }
 
-type Item = { id: string; verdict: string; policyFlags: { code: string }[]; warnings: { code: string }[]; lineStatus: string }
+type Item = { id: string; verdict: string; policyFlags: { code: string }[]; warnings: { code: string }[]; lineStatus: string; tripId: string | null }
 
 d('expenses: employee', () => {
   let a: Actors
@@ -143,7 +143,15 @@ d('expenses: employee', () => {
 
   it('submits a claim that is approved at once when the company needs no approval', async () => {
     const drafts = (await call(overview, { as: me, url: '/api/expenses' })).json as { drafts: Item[] }
-    const ids = drafts.drafts.map(i => i.id)
+    // The expenses without a trip; the trip's own expense is claimed with its trip, below.
+    const ids = drafts.drafts.filter(i => !i.tripId).map(i => i.id)
+    const onTrip = drafts.drafts.find(i => i.tripId)!
+    // One claim, one trip: a trip's expense can't go in with the rest.
+    expect(await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: [...ids, onTrip.id], title: 'Mixed', declared: true } }))
+      .toMatchObject({ status: 422, json: { error: expect.stringMatching(/different trips/) } })
+    // Nor can a claim for a trip hold expenses that aren't on it.
+    expect(await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: ids, title: 'Wrong', tripId: onTrip.tripId, declared: true } }))
+      .toMatchObject({ status: 422, json: { error: expect.stringMatching(/not on this trip/) } })
     expect(await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: ids, title: 'Pune visit' } }))
       .toMatchObject({ status: 400, json: { error: expect.stringMatching(/genuine/) } })
     const res = await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: ids, title: 'Pune visit', declared: true } })
@@ -156,6 +164,12 @@ d('expenses: employee', () => {
     expect((await call(claimDetail, { as: colleague, url: `/api/expenses/claims/${claim.id}`, params: { id: claim.id } })).status).toBe(404)
     // An expense already in a claim can't go into another.
     expect((await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: [ids[0]], title: 'Again', declared: true } })).status).toBe(409)
+
+    // The trip's expense, claimed with its trip: the claim takes the trip.
+    const tripClaim = await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: [onTrip.id], title: 'Trip', tripId: onTrip.tripId, declared: true } })
+    expect(tripClaim.status).toBe(201)
+    const tc = (tripClaim.json as { claim: { id: string } }).claim
+    expect(await one(db, sql`select trip_id from expense_claims where id = ${tc.id}`)).toEqual({ trip_id: onTrip.tripId })
   })
 
   it("routes a claim to the company's Expense claims chain and numbers claims without gaps", async () => {
@@ -171,7 +185,7 @@ d('expenses: employee', () => {
     const res = await call(submitClaim, { as: me, method: 'POST', url: '/api/expenses/claims', body: { itemIds: [item.item.id], title: 'Taxi', declared: true } })
     expect(res.status).toBe(201)
     const claim = (res.json as { claim: { id: string; claimNo: string; status: string }; approvalRequired: boolean })
-    expect(claim).toMatchObject({ approvalRequired: true, claim: { status: 'submitted', claimNo: expect.stringMatching(/00002$/) } })
+    expect(claim).toMatchObject({ approvalRequired: true, claim: { status: 'submitted', claimNo: expect.stringMatching(/00003$/) } })
     expect(await maybeOne(db, sql`select approver_id from approvals where claim_id = ${claim.claim.id} and status = 'pending'`)).toEqual({ approver_id: finance.id })
 
     // Withdrawn: the expense is back to unsubmitted, finance's step retired.

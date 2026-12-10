@@ -4,7 +4,7 @@ import { NextRequest } from 'next/server'
 import { db, transaction } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
 import { route } from '@/app/lib/http/handler'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 
 // ── PATCH /api/settings/users/[id] ───────────────────────────────────────────
 // Admin edits an existing employee: role change and/or status toggle
@@ -119,9 +119,8 @@ export const PATCH = route(async (
     // (The last admin is safe here: an admin cannot edit their own account, so
     // whoever demotes another admin is one still.)
     if (row && update.role !== undefined && update.role !== target.role) {
-      await audit.append(tx, {
-        action: 'employee.role_changed', entityType: 'employee', entityId: id, userId: user.id,
-        clientId: caller.client_id, metadata: { from: target.role, to: update.role, by: 'company_admin' },
+      await record(tx, 'employee.role_changed', {
+        entityType: 'employee', entityId: id, clientId: caller.client_id, metadata: { from: target.role, to: update.role, by: 'company_admin' },
       })
     }
     return row

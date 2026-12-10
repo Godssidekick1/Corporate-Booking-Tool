@@ -1,5 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { onboardClient, OnboardClientInput } from '@/app/lib/onboarding/onboardClient'
+import { recordStandalone } from '@/app/lib/audit/record'
 import { addEmployee, isEmployeeRole } from '@/app/lib/onboarding/addEmployee'
 import { inviteFailure } from '@/app/lib/onboarding/onboardTmc'
 import { requireTmcPermission } from '@/app/lib/permissions/requireTmcPermission'
@@ -151,6 +152,10 @@ export const POST = route(async (req: NextRequest) => {
 
   const employeesCreated = employeeResults.filter(r => r.status === 'created').length
   const employeesFailed = employeeResults.filter(r => r.status === 'failed').length
+  await recordStandalone('data.imported', {
+    entityType: 'client', entityId: clientId, clientId,
+    metadata: { import: 'new_client_with_employees', created: employeesCreated, failed: employeesFailed },
+  })
 
   return Response.json({
     ok: true,

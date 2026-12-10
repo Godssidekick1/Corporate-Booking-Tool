@@ -84,7 +84,8 @@ route file's header comment (… means it continues there).
 | Route | Methods | What |
 |---|---|---|
 | `/api/approvals/[approvalId]/refresh-fare` | POST | The assigned approver gets today's price before deciding. |
-| `/api/approvals/[approvalId]` | PATCH | The only way an approval actually gets decided. |
+| `/api/approvals/[approvalId]` | PATCH | One approver's decision on one request (logic in approval-engine/decideApproval.ts). |
+| `/api/approvals/bulk` | POST | Several requests decided at once: approve routine ones, or reject with a note. |
 | `/api/approvals` | GET | Returns everything the logged-in employee needs to act on their approval… |
 | `/api/auth/keepalive` | POST | A person is reading or typing without the page making requests: this keeps… |
 | `/api/auth/password/change` | POST | Change your own password (sealed); the current one is required. |

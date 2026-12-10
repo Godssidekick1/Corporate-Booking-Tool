@@ -5,7 +5,7 @@ import { route } from '@/app/lib/http/handler'
 import { isUuid } from '@/app/lib/book/bookingActor'
 import * as expenses from '@/app/lib/repositories/expenses'
 import * as approvals from '@/app/lib/repositories/approvals'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { advanceApprovalChain } from '@/app/lib/approval-engine/resolveApprovalTier'
 import type { Verdict } from '@/app/lib/rule-engine/evaluateBooking'
 import { expenseCaller } from '@/app/lib/expenses/access'
@@ -100,8 +100,8 @@ export const POST = route(async (req: NextRequest, { params }: { params: Promise
       }
     }
     const final = settled ? await expenses.settle(tx, me.client_id, id) : null
-    await audit.append(tx, {
-      action: 'expense_claim.decided', entityType: 'expense_claim', entityId: id, userId: user.id, clientId: me.client_id,
+    await record(tx, 'expense_claim.decided', {
+      entityType: 'expense_claim', entityId: id, clientId: me.client_id,
       metadata: {
         claim_no: claim.claim_no, approved: lines.filter(l => l.approve).length, rejected: lines.filter(l => !l.approve).length,
         approved_less: lines.filter(l => l.approvedAmount !== null && l.approvedAmount !== undefined).length,

@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { requireUser } from '@/app/lib/auth/session'
 import { db, transaction } from '@/app/lib/db'
 import * as refunds from '@/app/lib/repositories/refunds'
-import * as audit from '@/app/lib/repositories/audit'
+import { record } from '@/app/lib/audit/record'
 import { refundCaller } from '@/app/lib/refunds/access'
 import { route } from '@/app/lib/http/handler'
 import { isUuid } from '@/app/lib/book/bookingActor'
@@ -27,9 +27,8 @@ export const POST = route(async (_req: NextRequest, { params }: { params: Promis
     if (!row) return null
     // Rows normally exist from the cancellation; created here if they do not.
     await refunds.createForBooking(tx, bookingId)
-    await audit.append(tx, {
-      action: 'booking.cancel_confirmed', entityType: 'booking', entityId: bookingId, userId: user.id,
-      clientId: row.client_id, tmcId: caller.tmcId, metadata: {},
+    await record(tx, 'booking.cancel_confirmed', {
+      entityType: 'booking', entityId: bookingId, clientId: row.client_id, tmcId: caller.tmcId, metadata: {},
     })
     return row
   })

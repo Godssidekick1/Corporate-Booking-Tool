@@ -1,6 +1,7 @@
 import { db, transaction, type Queryable } from '@/app/lib/db'
 import * as accounts from '@/app/lib/repositories/accounts'
-import * as audit from '@/app/lib/repositories/audit'
+import { record as recordAudit, recordOnceIn } from '@/app/lib/audit/record'
+import type { AuditAction } from '@/app/lib/audit/actions'
 import * as employees from '@/app/lib/repositories/employees'
 import { sendMail } from '@/app/lib/mail'
 import { inviteEmail, resetEmail } from '@/app/lib/mail/templates'
@@ -56,18 +57,19 @@ export function destinationFor(s: Pick<accounts.AccountStanding, 'role' | 'is_pl
 
 async function record(
   q: Queryable,
-  action: string,
+  action: AuditAction,
   accountId: string,
   actorId: string | null,
   meta: RequestMeta | null,
   extra: Record<string, unknown> = {}
 ): Promise<void> {
-  await audit.append(q, {
-    action,
+  // The address and browser in their own columns now (not in metadata).
+  await recordAudit(q, action, {
     entityType: 'account',
     entityId: accountId,
-    userId: actorId,
-    metadata: { ...(meta ? { ip: meta.ip, user_agent: meta.userAgent } : {}), ...extra },
+    actorId,
+    ...(meta ? { ip: meta.ip, userAgent: meta.userAgent } : {}),
+    metadata: extra,
   })
 }
 
@@ -95,6 +97,14 @@ export async function signIn(rawEmail: unknown, password: unknown, meta: Request
     { key: emailKey, limit: throttle.LIMITS.signinPerEmail },
     { key: ipKey, limit: throttle.LIMITS.signinPerIp },
   ])) {
+    // Once per account per quarter of an hour, however many tries arrive: the
+    // lockout is the fact worth keeping, not each refused attempt.
+    const locked = await accounts.byEmail(db, email)
+    if (locked) {
+      await recordOnceIn(15, 'auth.locked_out', {
+        entityType: 'account', entityId: locked.id, actorId: null, ip: meta.ip, userAgent: meta.userAgent,
+      })
+    }
     return fail(429, MESSAGES.tooMany)
   }
 

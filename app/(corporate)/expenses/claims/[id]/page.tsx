@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useConfirm } from '@/app/components/confirm/ConfirmProvider'
 import { SkeletonRecord } from '@/app/components/Skeleton'
 import { Chip, CLAIM_STATUS, PAYMENT_LABEL, dayLabel, rupees, type ClaimRow, type ExpenseRow } from '@/app/components/expenses/shared'
+import TripPanel, { type TripSummaryView } from '@/app/components/expenses/TripPanel'
 
 // ── /expenses/claims/[id] ────────────────────────────────────────────────────
 // One of the employee's claims: where it stands (submitted, decided, paid
@@ -17,6 +18,8 @@ import { Chip, CLAIM_STATUS, PAYMENT_LABEL, dayLabel, rupees, type ClaimRow, typ
 interface Detail {
   claim: ClaimRow & { purpose: string | null; reimbursementMode: string | null }
   lines: ExpenseRow[]
+  // The trip the claim is for, with its flights and whole cost; null when none.
+  trip: TripSummaryView | null
 }
 
 const LINE: Record<ExpenseRow['lineStatus'], { label: string; bg: string; fg: string }> = {
@@ -117,6 +120,8 @@ export default function ClaimPage({ params }: { params: Promise<{ id: string }> 
           {c.reimbursementRef ? ` · reference ${c.reimbursementRef}` : ''}.
         </div>
       )}
+
+      {data.trip && <TripPanel trip={data.trip} href={`/trips/${data.trip.id}`} />}
 
       <div style={s.table}>
         {data.lines.map(l => {

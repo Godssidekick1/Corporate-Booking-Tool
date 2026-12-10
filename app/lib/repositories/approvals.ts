@@ -492,17 +492,115 @@ const QUEUE = sql`id, booking_id, trip_id, tier, status, reason, decision_note, 
 // Both lists are paged: an approver for a large company (finance, an admin)
 // can have thousands of decisions in a month.
 
-// Oldest first: the ones that have waited longest surface at the top.
-export async function pendingFor(
-  db: Queryable, approverId: string, params: Pick<PageParams, 'from' | 'to'>
-): Promise<{ rows: QueueRow[]; total: number }> {
+// ── Finding one request among many (user, 2026-12-09) ───────────────────────
+// A manager can have hundreds waiting. The queue is searched, filtered and
+// sorted HERE, in SQL, so it works across every page and not just the ten on
+// screen:
+//   q        each word must match the traveller's name or email, the PNR, the
+//            trip's name, or an airport code or city of the flight
+//   verdict  within policy / needs approval / out of policy
+//   kind     a flight, or a whole trip's sign-off
+//   when     'soon': leaves within 48 hours; 'departed': has already left;
+//            'upcoming': hasn't left yet
+//   sort     'waiting' (oldest request first, the default), 'newest'
+//            (most recent request first) or 'departing' (soonest flight first)
+// "Now" is passed in as the local wall-clock time, the way itineraries store
+// departure times ("2026-11-23T06:10:00", the airport's own time). India
+// only, so IST.
+export interface QueueFilter {
+  q?: string
+  verdict?: 'green' | 'amber' | 'red'
+  kind?: 'booking' | 'trip'
+  when?: 'soon' | 'departed' | 'upcoming'
+  sort?: 'waiting' | 'newest' | 'departing'
+  now: string // yyyy-mm-ddTHH:MM:SS, local
+  soon: string // now + 48 hours, the same way
+}
+
+export type PendingRow = QueueRow & { departs: string | null }
+
+// The pending queue with the booking, the trip and the traveller joined in,
+// and the first departure: the booking's, or for a trip sign-off the trip's
+// first flight still on.
+const PENDING_FROM = sql`
+  approvals a
+  left join bookings b on b.id = a.booking_id
+  left join trips t on t.id = a.trip_id
+  left join employees e on e.id = coalesce(b.employee_id, t.created_by)
+  left join lateral (
+    select coalesce(b.itinerary->'origin'->>'dateTime',
+      (select min(x.itinerary->'origin'->>'dateTime') from bookings x
+       where x.trip_id = a.trip_id and x.status not in ('rejected', 'cancelled'))) as departs
+  ) d on true`
+
+const PENDING_COLS = sql`a.id, a.booking_id, a.trip_id, a.tier, a.status, a.reason, a.decision_note, a.verdict, a.actioned_at, a.created_at,
+  (select pe.full_name from approvals p join employees pe on pe.id = p.approver_id where p.id = a.escalated_from) as escalated_from_name,
+  d.departs`
+
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, c => '\\' + c)
+
+function searchWords(q: string | undefined): Sql {
+  const words = (q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5)
+  return join(words.map(w => {
+    const like = `%${likeEscape(w)}%`
+    return sql`and (e.full_name ilike ${like} or e.email ilike ${like} or b.pnr ilike ${like} or t.name ilike ${like}
+      or b.itinerary->'origin'->>'code' ilike ${likeEscape(w)} or b.itinerary->'destination'->>'code' ilike ${likeEscape(w)}
+      or b.itinerary->'origin'->>'city' ilike ${like} or b.itinerary->'destination'->>'city' ilike ${like})`
+  }), sql` `)
+}
+
+function pendingWhere(approverId: string, f: QueueFilter, facets = false): Sql {
   // Expense claims are decided in Expense review, not this queue.
-  const where = sql`approver_id = ${approverId} and status = 'pending' and claim_id is null`
+  const base = sql`a.approver_id = ${approverId} and a.status = 'pending' and a.claim_id is null ${searchWords(f.q)}`
+  if (facets) return base
+  return sql`${base}
+    ${f.verdict ? sql`and a.verdict = ${f.verdict}` : empty}
+    ${f.kind === 'trip' ? sql`and a.trip_id is not null` : f.kind === 'booking' ? sql`and a.booking_id is not null` : empty}
+    ${f.when === 'departed' ? sql`and d.departs < ${f.now}`
+      : f.when === 'soon' ? sql`and d.departs >= ${f.now} and d.departs < ${f.soon}`
+      : f.when === 'upcoming' ? sql`and (d.departs is null or d.departs >= ${f.now})` : empty}`
+}
+
+export async function pendingFor(
+  db: Queryable, approverId: string, params: Pick<PageParams, 'from' | 'to'>, f: QueueFilter,
+): Promise<{ rows: PendingRow[]; total: number }> {
+  const where = pendingWhere(approverId, f)
+  // Departing soonest: flights still to come first; those that have already
+  // left go after them, not ahead (they are in the past, so "soonest").
+  const order = f.sort === 'departing' ? sql`(d.departs < ${f.now}) asc nulls last, d.departs asc nulls last, a.created_at, a.id`
+    : f.sort === 'newest' ? sql`a.created_at desc, a.id desc`
+    : sql`a.created_at, a.id`
   const [rows, count] = await Promise.all([
-    many<QueueRow>(db, sql`select ${QUEUE} from approvals where ${where} order by created_at, id ${page(params)}`),
-    one<{ n: number }>(db, sql`select count(*)::int as n from approvals where ${where}`),
+    many<PendingRow>(db, sql`select ${PENDING_COLS} from ${PENDING_FROM} where ${where} order by ${order} ${page(params)}`),
+    one<{ n: number }>(db, sql`select count(*)::int as n from ${PENDING_FROM} where ${where}`),
   ])
   return { rows, total: count.n }
+}
+
+// How many of the searched requests each filter would show: the counts on
+// the filter chips.
+export interface PendingFacets {
+  all: number; green: number; amber: number; red: number; booking: number; trip: number; soon: number; departed: number
+}
+
+export async function pendingFacets(db: Queryable, approverId: string, f: QueueFilter): Promise<PendingFacets> {
+  return one<PendingFacets>(db, sql`
+    select count(*)::int as all,
+      count(*) filter (where a.verdict = 'green')::int as green,
+      count(*) filter (where a.verdict = 'amber')::int as amber,
+      count(*) filter (where a.verdict = 'red')::int as red,
+      count(*) filter (where a.booking_id is not null)::int as booking,
+      count(*) filter (where a.trip_id is not null)::int as trip,
+      count(*) filter (where d.departs >= ${f.now} and d.departs < ${f.soon})::int as soon,
+      count(*) filter (where d.departs < ${f.now})::int as departed
+    from ${PENDING_FROM} where ${pendingWhere(approverId, f, true)}`)
+}
+
+// Each request's verdict and first departure, for bulk decisions
+// (app/lib/approval-engine/bulkDecision.ts).
+export async function bulkFacts(db: Queryable, approvalIds: readonly string[]): Promise<{ id: string; verdict: string | null; departs: string | null }[]> {
+  if (approvalIds.length === 0) return []
+  return many(db, sql`select a.id, a.verdict, d.departs from ${PENDING_FROM} where a.id = any(${[...approvalIds]})`)
 }
 
 // How many are waiting, and how many have waited since before `urgentBefore`:
