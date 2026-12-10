@@ -106,7 +106,7 @@ export default function SearchEditBar({ query, busy, onSearch }: {
         <div ref={tripRef} className={css.tripCell} style={{ position: 'relative', display: 'grid' }}>
           <button type="button" className={`${css.field} ${css.trip}`} aria-haspopup="menu" aria-expanded={tripOpen}
             onClick={() => setTripOpen(o => !o)}>
-            <span className={css.label}>Trip</span>
+            <span className={css.label}>Journey</span>
             <span className={css.value}>{draft.returnDate ? 'Round trip' : 'One way'}</span>
           </button>
           {tripOpen && (

@@ -13,6 +13,10 @@ import { normalisePlaces } from '@/app/lib/places/normalisePlaces'
 // caller's auth user id (same convention as every other /api/book/* route),
 // no client_id/role checks needed since it can never touch another row.
 //
+// GET also returns the person's work details (company, designation,
+// department, band, cost centre, manager, role), read-only: the company admin
+// keeps them, and the page shows them so the person can see them.
+//
 // GET returns the current profile (null if never filled in) plus
 // first_login_completed, so /profile can decide whether to show a
 // "welcome, let's set up your profile" framing vs. a normal edit form.
@@ -29,7 +33,7 @@ export const GET = route(async () => {
   const user = await requireUser()
 
   // A database failure throws (500) rather than reading as "not found".
-  const employee = await employees.travellerRecord(db, user.id)
+  const [employee, work] = await Promise.all([employees.travellerRecord(db, user.id), employees.workDetails(db, user.id)])
 
   if (!employee) {
     return Response.json({ error: 'Employee record not found' }, { status: 404 })
@@ -41,6 +45,12 @@ export const GET = route(async () => {
     email: employee.email,
     travelerProfile: employee.traveler_profile,
     firstLoginCompleted: employee.first_login_completed,
+    work: work ? {
+      company: work.company_name, designation: work.designation, department: work.department,
+      band: work.band_code ? { code: work.band_code, label: work.band_label } : null,
+      costCentre: work.cost_centre_code ? { code: work.cost_centre_code, name: work.cost_centre_name } : null,
+      manager: work.manager_name, role: work.role,
+    } : null,
   })
 })
 

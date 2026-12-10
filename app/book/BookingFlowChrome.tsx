@@ -42,6 +42,10 @@ export default function BookingFlowChrome({ children }: { children: React.ReactN
   // Booking for someone else: whom, on every step (flowStorage.onBehalf). The
   // one thing that must never be in doubt while booking for another person.
   const [onBehalf, setOnBehalf] = useState<OnBehalf | null>(null)
+  // The trip this booking goes into, by name (user, 2026-12-09): said on every
+  // step after the search, and changeable until the booking is made. Null
+  // while not known; '' for just this booking.
+  const [tripName, setTripName] = useState<string | null>(null)
 
   const activeIndex = STEPS.findIndex(step => step.match(pathname))
 
@@ -77,7 +81,17 @@ export default function BookingFlowChrome({ children }: { children: React.ReactN
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSearchHref(tripId && !forSomeone ? `/book/flights?tripId=${encodeURIComponent(tripId)}` : '/book/flights')
     setOnBehalf(forSomeone)
+    if (!tripId) { setTripName(''); return }
+    let live = true
+    fetch(`/api/trips/${encodeURIComponent(tripId)}`).then(r => r.json())
+      .then(d => { if (live) setTripName(d.ok ? (d.trip?.name || 'Untitled trip') : null) })
+      .catch(() => { if (live) setTripName(null) })
+    return () => { live = false }
   }, [pathname])
+  // Before the passengers step the booking doesn't exist yet, so the trip can
+  // still change (on the search); after it, the booking is in the trip.
+  const tripChangeable = pathname.startsWith('/book/flights/results') || pathname.startsWith('/book/price')
+  const onSearch = pathname === '/book/flights'
 
   // Whose flow this is, once per visit: a booking-for choice made by another
   // account in this tab is dropped (flowStorage.claim) before the banner can
@@ -168,6 +182,12 @@ export default function BookingFlowChrome({ children }: { children: React.ReactN
           <Link href={onBehalf.home} onClick={() => flowStorage.clearFlow()} style={s.forChange}>Change</Link>
         </div>
       )}
+      {!onSearch && tripName !== null && (
+        <div style={s.tripBar} role="status">
+          <span>{tripName ? <>Trip: <strong>{tripName}</strong></> : <>Just this booking, <strong>not part of a trip</strong></>}</span>
+          {tripChangeable && <Link href={searchHref} style={s.tripChange}>{tripName ? 'Change trip' : 'Add it to a trip'}</Link>}
+        </div>
+      )}
       </div>
 
       {children}
@@ -204,4 +224,9 @@ const s: Record<string, React.CSSProperties> = {
   },
   forNote: { fontSize: '12px', color: '#4338CA' },
   forChange: { marginLeft: 'auto', fontSize: '12.5px', fontWeight: 600, color: '#3730A3' },
+  tripBar: {
+    display: 'flex', alignItems: 'center', gap: '6px 14px', flexWrap: 'wrap',
+    padding: '7px 24px', background: '#F9FAFB', borderBottom: '1px solid #E5E7EB', fontSize: '12.5px', color: '#374151',
+  },
+  tripChange: { marginLeft: 'auto', fontSize: '12.5px', fontWeight: 600, color: '#000835' },
 }
