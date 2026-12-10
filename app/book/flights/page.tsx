@@ -6,7 +6,8 @@ import AirportDropdown from '@/app/components/AirportDropdown'
 import { flowStorage, type OnBehalf } from '@/app/lib/book/flowStorage'
 import SearchableSelect from '@/app/components/SearchableSelect'
 import { useLookup } from '@/app/hooks/useLookup'
-import TripPicker, { resolveTrip, type TripChoice } from '@/app/components/TripPicker'
+import { resolveTrip, type TripChoice } from '@/app/components/TripPicker'
+import TripChoicePicker from '@/app/components/book/search/TripChoice'
 import TravellersPopover, { useDismiss } from '@/app/components/book/search/TravellersPopover'
 import { searchPreferences } from '@/app/lib/book/searchPreferences'
 import { isoDay, queryProblem, resultsHrefFor, type Cabin, type SearchQuery } from '@/app/lib/book/searchQuery'
@@ -20,6 +21,11 @@ const dateTrigger: React.CSSProperties = { height: 42, borderRadius: 9, backgrou
 // (/book/flights/results), whose address carries the search; the airline is
 // asked there. What stays here is everything that is not the route: the
 // traveller (a colleague, a guest), the trip it goes under and its purpose.
+//
+// The trip is asked for every booking (user, 2026-12-09): just this booking,
+// add to a trip being planned, or start a new trip. One's own trips, or the
+// colleague's when booking for one. "+ Add flight" on a trip arrives with that
+// trip chosen, and it can be changed here.
 // Coming back ("Change" on the results) finds the last search filled in.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -70,7 +76,8 @@ export default function BookFlightsSearchPage() {
   const [meId, setMeId] = useState('')
   const [mode, setMode] = useState<'me' | 'colleague' | 'guest'>('me')
   const [colleagueId, setColleagueId] = useState('')
-  // The colleague's trip this goes under: theirs, not the admin's (TripPicker).
+  // The trip this goes under: one's own, or the colleague's (never the
+  // admin's own trip on a colleague's booking: flowStorage records whose).
   const [trip, setTrip] = useState<TripChoice>({ kind: 'none' })
 
   // How the traveller's company books (Corporate Settings): a personal trip
@@ -121,14 +128,17 @@ export default function BookFlightsSearchPage() {
       setWho(saved)
       if (saved) {
         setMode('colleague'); setColleagueId(saved.travellerId)
-        // Their trip, when one is already chosen (the trip page's + Add flight).
-        const tripId = flowStorage.getTripId()
-        if (tripId) setTrip({ kind: 'existing', id: tripId })
       }
+      // The trip already chosen for this traveller: the trip page's + Add
+      // flight, or this search before "Change".
+      const tripId = flowStorage.getTripId()
+      if (tripId) setTrip({ kind: 'existing', id: tripId })
     }).catch(() => {})
   }, [])
 
   function chooseMode(next: 'me' | 'colleague' | 'guest') {
+    // A colleague's trip never carries over to one's own booking.
+    if (mode === 'colleague' && next !== 'colleague') { setTrip({ kind: 'none' }); flowStorage.setTripId(null) }
     setMode(next)
     setBookingForSelf(next === 'me')
     if (next !== 'colleague') { flowStorage.setOnBehalf(null); setWho(null); setColleagueId('') }
@@ -168,8 +178,11 @@ export default function BookFlightsSearchPage() {
     const tripId = new URLSearchParams(window.location.search).get('tripId')
     // A trip in the address is one's own: + Add flight on the trips page. It
     // is not sent while booking for a colleague (flowStorage.getTripId).
-    if (tripId) flowStorage.setTripId(tripId, null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (tripId) {
+      flowStorage.setTripId(tripId, null)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from the address, which the server render cannot see
+      setTrip({ kind: 'existing', id: tripId })
+    }
   }, [])
 
   useEffect(() => {
@@ -232,19 +245,22 @@ export default function BookFlightsSearchPage() {
     setSearching(true)
     setError('')
     try {
-      // A new trip for the colleague is created now, the first moment it is
-      // certainly wanted; once made it is an existing one.
-      if (who && trip.kind === 'new' && !personal) {
+      // A new trip (one's own, or the colleague's) is created now, the first
+      // moment it is certainly wanted; once made it is an existing one. A trip
+      // chosen but not picked is asked for.
+      if (!personal && trip.kind !== 'none') {
         let id: string | null
         try {
-          id = await resolveTrip(who.travellerId, trip)
+          id = await resolveTrip(who?.travellerId ?? null, trip)
         } catch (err) {
           setError((err as Error).message)
           setSearching(false)
           return
         }
-        flowStorage.setTripId(id, who.travellerId)
+        flowStorage.setTripId(id, who?.travellerId ?? null)
         setTrip(id ? { kind: 'existing', id } : { kind: 'none' })
+      } else {
+        flowStorage.setTripId(null)
       }
       // A guest is typed in by hand; a colleague's details come from their
       // profile (the passenger page reads flowStorage.onBehalf).
@@ -317,11 +333,6 @@ export default function BookFlightsSearchPage() {
                   />
                 </div>
               )}
-              {mode === 'colleague' && who && !personal && (
-                <div style={{ minWidth: 240, maxWidth: 340 }}>
-                  <TripPicker travellerId={who.travellerId} travellerName={who.name} value={trip} onChange={chooseTrip} />
-                </div>
-              )}
               {mode === 'guest' && (
                 <span style={s.selfToggleText}>Not an employee — enter their details on the passenger page.</span>
               )}
@@ -357,6 +368,19 @@ export default function BookFlightsSearchPage() {
                 <span style={s.selfToggleText}>A personal trip: not checked against company policy, no approval, paid by the traveller&apos;s own card.</span>
               )}
             </div>
+          )}
+
+          {/* Which trip: asked once whose booking it is is known (a colleague
+              chosen), and not for a personal trip, which is never inside a
+              business one. */}
+          {!personal && (mode !== 'colleague' || who) && (
+            <TripChoicePicker
+              key={who?.travellerId ?? 'own'}
+              value={trip}
+              onChange={chooseTrip}
+              travellerId={who?.travellerId}
+              travellerName={who?.name}
+            />
           )}
 
           <div style={s.routeFieldsWrap}>

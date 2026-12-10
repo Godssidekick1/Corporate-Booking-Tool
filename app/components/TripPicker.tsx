@@ -99,16 +99,20 @@ export default function TripPicker({ travellerId, travellerName, value, onChange
 }
 
 // The trip id to book under: an existing trip, a new one created now for the
-// traveller, or none. Throws with the server's message if the trip cannot be
-// created, so the caller can show it instead of starting the search.
-export async function resolveTrip(travellerId: string, choice: TripChoice): Promise<string | null> {
+// traveller (null: the signed-in person's own), or none. Throws with the
+// server's message if the trip cannot be created, so the caller can show it
+// instead of starting the search.
+export async function resolveTrip(travellerId: string | null, choice: TripChoice): Promise<string | null> {
   if (choice.kind === 'none') return null
-  if (choice.kind === 'existing') return choice.id
+  if (choice.kind === 'existing') {
+    if (!choice.id) throw new Error('Choose the trip, or pick Just this booking.')
+    return choice.id
+  }
   const name = choice.name.trim()
   if (!name) throw new Error('Give the new trip a name, or choose No trip.')
   const d = await fetch('/api/trips', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, travellerId }),
+    body: JSON.stringify(travellerId ? { name, travellerId } : { name }),
   }).then(r => r.json())
   if (!d.ok) throw new Error(d.error || 'Could not create the trip.')
   return d.trip.id as string

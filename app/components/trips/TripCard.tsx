@@ -144,10 +144,19 @@ export default function TripCard({ trip, flights, base = '/trips', others = fals
         )}
       </div>
 
+      {/* "+ Add flight" on every trip still being planned, not only an empty
+          one (user, 2026-12-09: there was no way to add a second flight from
+          here). Not once the trip is signed off: its approver signed off what
+          they saw. */}
       {flights && (flights.length > 0 ? (
-        <ul style={s.flights}>
-          {flights.map(f => <FlightRow key={f.id} flight={f} others={others} />)}
-        </ul>
+        <>
+          <ul style={s.flights}>
+            {flights.map(f => <FlightRow key={f.id} flight={f} others={others} />)}
+          </ul>
+          {addFlightHref && live && trip.approval_status !== 'approved' && (
+            <div style={s.addRow}><Link href={addFlightHref} style={s.addLink}>+ Add flight</Link></div>
+          )}
+        </>
       ) : (
         <div style={s.empty}>
           <span>No flights in this trip yet.</span>
@@ -256,6 +265,7 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 12.5, color: '#6B7280',
   },
   addLink: { fontSize: 12.5, fontWeight: 600, color: '#000835' },
+  addRow: { display: 'flex', justifyContent: 'flex-end', paddingTop: 8 },
   foot: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
   footActions: { display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' },
   error: { fontSize: 12, color: '#B91C1C' },

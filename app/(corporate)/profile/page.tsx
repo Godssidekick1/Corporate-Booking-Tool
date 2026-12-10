@@ -9,7 +9,11 @@ import { genderForTitle, todayInput } from '@/app/lib/places/profileFormat'
 // ── /profile ───────────────────────────────────────────────────────────────
 // Employee's own travel details, filled in once and reused to autofill
 // passenger slot 1 whenever they book a flight for themselves — closes the
-// "why am I typing my own details in every time" gap. Stored on
+// "why am I typing my own details in every time" gap.
+//
+// Above the form, the person's work details (name, company, designation,
+// department, band, cost centre, manager, role) read-only: the company admin
+// keeps them, but the person must be able to see them (user, 2026-12-09). Stored on
 // employees.traveler_profile (jsonb), one object per employee — see
 // TravelerProfile in lib/book/types.ts.
 //
@@ -50,6 +54,51 @@ function emptyForm(): FormState {
   }
 }
 
+interface WorkDetails {
+  company: string | null
+  designation: string | null
+  department: string | null
+  band: { code: string; label: string | null } | null
+  costCentre: { code: string; name: string | null } | null
+  manager: string | null
+  role: string
+}
+
+const ROLE_LABEL: Record<string, string> = { employee: 'Employee', finance: 'Finance', admin: 'Company admin' }
+
+// Who the person is at work: read-only, kept by the company admin.
+function WorkCard({ name, email, work }: { name: string; email: string; work: WorkDetails | null }) {
+  const rows: [string, string | null][] = [
+    ['Company', work?.company ?? null],
+    ['Designation', work?.designation ?? null],
+    ['Department', work?.department ?? null],
+    ['Band', work?.band ? `${work.band.code}${work.band.label && work.band.label !== work.band.code ? ` · ${work.band.label}` : ''}` : null],
+    ['Cost centre', work?.costCentre ? `${work.costCentre.code}${work.costCentre.name ? ` · ${work.costCentre.name}` : ''}` : null],
+    ['Reports to', work?.manager ?? null],
+    ['Role', work ? (ROLE_LABEL[work.role] ?? work.role) : null],
+  ]
+  return (
+    <section aria-label="At work" style={s.workCard}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <span aria-hidden="true" style={s.avatar}>{(name || '?').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase()}</span>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 17, fontWeight: 700, color: '#111827' }}>{name || '—'}</div>
+          <div style={{ fontSize: 13, color: '#6B7280' }}>{email}</div>
+        </div>
+      </div>
+      <dl style={s.workGrid}>
+        {rows.map(([label, value]) => (
+          <div key={label} style={{ minWidth: 0 }}>
+            <dt style={s.workLabel}>{label}</dt>
+            <dd style={{ ...s.workValue, ...(value ? {} : { color: '#9CA3AF', fontWeight: 400 }) }}>{value ?? 'Not set'}</dd>
+          </div>
+        ))}
+      </dl>
+      <p style={s.workNote}>Your company admin keeps these. Ask them if anything here is wrong.</p>
+    </section>
+  )
+}
+
 export default function ProfilePage() {
   // useSearchParams() requires a Suspense boundary during static prerendering
   // (Next.js bails out to client-side rendering otherwise) — this wrapper is
@@ -74,6 +123,8 @@ function ProfilePageInner() {
 
   const [form, setForm] = useState<FormState>(emptyForm())
   const [fullName, setFullName] = useState('')
+  const [email, setEmail] = useState('')
+  const [work, setWork] = useState<WorkDetails | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -108,6 +159,8 @@ function ProfilePageInner() {
         return
       }
       setFullName(data.fullName ?? '')
+      setEmail(data.email ?? '')
+      setWork(data.work ?? null)
       const p = data.travelerProfile
       if (p) {
         setForm({
@@ -245,6 +298,8 @@ function ProfilePageInner() {
               : 'Used to autofill your own details whenever you book a flight for yourself.'}
           </p>
         </div>
+
+        <WorkCard name={fullName} email={email} work={work} />
 
         {error && (
           <div style={s.errorCard}><p style={s.errorText}>⚠ {error}</p></div>
@@ -395,6 +450,12 @@ function ProfilePageInner() {
 }
 
 const s: Record<string, React.CSSProperties> = {
+  workCard: { background: '#fff', border: '1px solid #E5E7EB', borderRadius: 14, padding: '18px 20px', marginBottom: 18, display: 'flex', flexDirection: 'column', gap: 14 },
+  avatar: { width: 44, height: 44, borderRadius: 999, background: '#000835', color: '#fff', display: 'grid', placeItems: 'center', fontSize: 15, fontWeight: 700, flex: 'none' },
+  workGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px 18px', margin: 0 },
+  workLabel: { fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6B7280' },
+  workValue: { margin: '3px 0 0', fontSize: 13.5, fontWeight: 600, color: '#111827' },
+  workNote: { margin: 0, fontSize: 12, color: '#6B7280' },
   page: { background: '#F9FAFB', minHeight: '100vh' },
   // Padding: the shared .page-frame (globals.css); the form keeps its own width.
   root: { fontFamily: "'Inter', -apple-system, sans-serif", maxWidth: '520px' },

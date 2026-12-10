@@ -205,6 +205,37 @@ export async function travellerRecord(db: Queryable, employeeId: string): Promis
     from employees where id = ${employeeId}`)
 }
 
+// The person's place at work, as their company keeps it: shown read-only on
+// their own profile page (user, 2026-12-09: name, department and band must be
+// visible even though only the admin changes them).
+export interface WorkDetails {
+  full_name: string
+  email: string
+  role: string
+  designation: string | null
+  department: string | null
+  band_code: string | null
+  band_label: string | null
+  cost_centre_code: string | null
+  cost_centre_name: string | null
+  manager_name: string | null
+  company_name: string | null
+}
+
+export async function workDetails(db: Queryable, employeeId: string): Promise<WorkDetails | null> {
+  return maybeOne<WorkDetails>(db, sql`
+    select e.full_name, e.email, e.role, e.designation, e.department,
+           coalesce(b.code, e.band_code) as band_code, b.label as band_label,
+           e.cost_centre as cost_centre_code, cc.name as cost_centre_name,
+           m.full_name as manager_name, c.name as company_name
+    from employees e
+    left join bands b on b.id = e.band_id
+    left join cost_centres cc on cc.client_id = e.client_id and cc.code = e.cost_centre
+    left join employees m on m.id = e.manager_id
+    left join clients c on c.id = e.client_id
+    where e.id = ${employeeId}`)
+}
+
 export type SavedTravellerProfile = Pick<TravellerRecord, 'id' | 'traveler_profile' | 'first_login_completed'>
 
 // Saving the profile IS the end of first-login onboarding: proxy.ts keeps
