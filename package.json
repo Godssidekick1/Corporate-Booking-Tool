@@ -24,6 +24,7 @@
     "db:baseline": "node scripts/capture-baseline.mjs",
     "demo:seed": "node scripts/demo-tmc.mjs seed",
     "demo:remove": "node scripts/demo-tmc.mjs remove",
+    "platform:admin": "node scripts/platform-admin.mjs",
     "ocr:assets": "node scripts/copy-ocr-assets.mjs"
   },
   "dependencies": {

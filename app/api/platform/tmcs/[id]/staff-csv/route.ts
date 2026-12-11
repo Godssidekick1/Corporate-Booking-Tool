@@ -2,7 +2,7 @@ import { requirePlatformAdmin } from '@/app/lib/permissions/requirePlatformAdmin
 import { inviteFailure } from '@/app/lib/onboarding/onboardTmc'
 import { recordStandalone } from '@/app/lib/audit/record'
 import { createAccount, sendInvite } from '@/app/lib/auth/flows'
-import { PERMISSION_KEYS, isPermissionKey } from '@/app/lib/permissions/permissionKeys'
+import { GRANTABLE_PERMISSIONS, isGrantablePermission } from '@/app/lib/permissions/permissionKeys'
 import { NextRequest } from 'next/server'
 import { db, transaction } from '@/app/lib/db'
 import * as tmcs from '@/app/lib/repositories/tmcs'
@@ -156,11 +156,11 @@ export const POST = route(async (req: NextRequest, { params }: Ctx) => {
       .map(p => p.trim())
       .filter(Boolean)
 
-    const invalid = requested.filter(p => !isPermissionKey(p))
+    const invalid = requested.filter(p => !isGrantablePermission(p))
     if (invalid.length > 0) {
       errors.push({
         row: rowNumber, email,
-        error: `Unknown permission(s): ${invalid.join(', ')}. Valid: ${PERMISSION_KEYS.join(', ')}`,
+        error: `Unknown permission(s): ${invalid.join(', ')}. Valid: ${GRANTABLE_PERMISSIONS.map(p => p.key).join(', ')}`,
       })
       continue
     }

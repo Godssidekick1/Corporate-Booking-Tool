@@ -282,6 +282,15 @@ function NavIcon({ name, active }: { name?: string; active?: boolean }) {
           <path d="M7 15l4-5 3 3 5-7" />
         </svg>
       )
+    case 'history':
+      // A clock with a turning-back arrow: the audit trail.
+      return (
+        <svg {...common}>
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      )
     case 'settings':
       return (
         <svg {...common}>

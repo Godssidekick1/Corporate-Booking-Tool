@@ -21,6 +21,7 @@ export const PERMISSION_KEYS = [
   'view_reports',
   'book_on_behalf',
   'process_refunds',
+  'view_audit',
 ] as const
 
 export type PermissionKey = typeof PERMISSION_KEYS[number]
@@ -32,6 +33,13 @@ export interface PermissionDef {
   // Grantable but not yet enforced anywhere. Surfaced so the UI can say so
   // rather than implying it does something.
   reserved?: boolean
+  // Enforced, but held only by TMC admins for now: not offered on the
+  // counsellor permission screen, refused by every grant route, and refused
+  // to a counsellor by requireTmcPermission even if it were somehow granted.
+  // Access stays a permission, not a hard-coded role, so when counsellor
+  // roles (branch manager and so on) arrive, removing this flag makes it
+  // grantable and nothing else changes.
+  adminOnly?: boolean
 }
 
 export const PERMISSIONS: PermissionDef[] = [
@@ -106,7 +114,29 @@ export const PERMISSIONS: PermissionDef[] = [
     // its own permission, not part of booking or commercials.
     desc: 'Cancellation queues: process or reject refunds for cancelled tickets, and set each client’s refund rule',
   },
+  {
+    key: 'view_audit',
+    label: 'View audit trail',
+    // Who did what across the TMC and its clients, including commercials and
+    // desk overrides (user, 2026-12-11: TMC admins only for now; roles later).
+    desc: 'Read the audit trail of the TMC and its clients, and export it',
+    adminOnly: true,
+  },
 ]
+
+const ADMIN_ONLY = new Set<string>(PERMISSIONS.filter(p => p.adminOnly).map(p => p.key))
+
+// Permissions an admin may grant to a counsellor today.
+export const GRANTABLE_PERMISSIONS: PermissionDef[] = PERMISSIONS.filter(p => !p.adminOnly)
+
+export function isAdminOnlyPermission(key: string): boolean {
+  return ADMIN_ONLY.has(key)
+}
+
+// A key that may be granted to a counsellor: known, and not admin-only.
+export function isGrantablePermission(value: string): value is PermissionKey {
+  return isPermissionKey(value) && !ADMIN_ONLY.has(value)
+}
 
 export function isPermissionKey(value: string): value is PermissionKey {
   return (PERMISSION_KEYS as readonly string[]).includes(value)

@@ -34,6 +34,8 @@ export default async function PlatformLayout({ children }: { children: React.Rea
             sign-out button in the app. Without this one there is no way out of
             this surface at all. */}
         <div style={headerRight}>
+          <a href="/platform" style={navLink}>TMCs</a>
+          <a href="/platform/audit" style={navLink}>Audit trail</a>
           <span style={who}>{check.admin.email}</span>
           <SignOutButton />
         </div>
@@ -57,4 +59,5 @@ const wmBy: React.CSSProperties = {
   borderRadius: 4, padding: '2px 6px',
 }
 const headerRight: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 14 }
+const navLink: React.CSSProperties = { fontSize: 13, color: 'rgba(255,255,255,0.85)', textDecoration: 'none', fontWeight: 500 }
 const who: React.CSSProperties = { fontSize: 12, color: 'rgba(255,255,255,0.55)' }

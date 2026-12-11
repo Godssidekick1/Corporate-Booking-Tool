@@ -1,6 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { createAccount, sendInvite, AccountExists } from '@/app/lib/auth/flows'
-import { isPermissionKey } from '@/app/lib/permissions/permissionKeys'
+import { isGrantablePermission } from '@/app/lib/permissions/permissionKeys'
 import { parsePageParams, pagedResponse } from '@/app/lib/pagination'
 import { NextRequest } from 'next/server'
 import { db, transaction } from '@/app/lib/db'
@@ -99,7 +99,7 @@ export const POST = route(async (req: NextRequest) => {
     return Response.json({ error: 'Invalid email address' }, { status: 400 })
   }
 
-  const invalidPerms = permissions.filter(p => !isPermissionKey(p))
+  const invalidPerms = permissions.filter(p => !isGrantablePermission(p))
   if (invalidPerms.length > 0) {
     return Response.json({ error: `Invalid permission(s): ${invalidPerms.join(', ')}` }, { status: 400 })
   }
