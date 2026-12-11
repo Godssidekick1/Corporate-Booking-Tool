@@ -1,6 +1,6 @@
 import { requireUser } from '@/app/lib/auth/session'
 import { endAllSessions } from '@/app/lib/auth/flows'
-import { isPermissionKey } from '@/app/lib/permissions/permissionKeys'
+import { isGrantablePermission } from '@/app/lib/permissions/permissionKeys'
 import { NextRequest } from 'next/server'
 import { db, transaction } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
@@ -50,7 +50,7 @@ export const PATCH = route(async (
   // hold a connection or a row lock while it queries.
 
   if (permissions !== undefined) {
-    const invalid = permissions.filter(p => !isPermissionKey(p))
+    const invalid = permissions.filter(p => !isGrantablePermission(p))
     if (invalid.length > 0) {
       return Response.json({ error: `Invalid permission(s): ${invalid.join(', ')}` }, { status: 400 })
     }

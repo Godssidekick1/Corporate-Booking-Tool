@@ -7,7 +7,7 @@ import { SkeletonTable } from '@/app/components/Skeleton'
 import { usePagedList } from '@/app/hooks/usePagedList'
 import { useLookup, clientOption } from '@/app/hooks/useLookup'
 import SearchableSelect from '@/app/components/SearchableSelect'
-import { PERMISSIONS } from '@/app/lib/permissions/permissionKeys'
+import { GRANTABLE_PERMISSIONS as PERMISSIONS } from '@/app/lib/permissions/permissionKeys'
 
 interface Tc {
   id: string

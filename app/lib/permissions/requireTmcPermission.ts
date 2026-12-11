@@ -1,5 +1,6 @@
 import type { Queryable } from '@/app/lib/db'
 import * as employees from '@/app/lib/repositories/employees'
+import { isAdminOnlyPermission } from './permissionKeys'
 
 export interface TmcCallerCheck {
   authorized: boolean
@@ -46,8 +47,9 @@ export async function requireTmcPermission(
     return { authorized: true, role: caller.role, tmcId: caller.tmc_id }
   }
 
-  // caller.role === 'tc' — must have the specific permission
-  if (!(await employees.hasPermission(db, userId, permissionKey))) {
+  // caller.role === 'tc' — must have the specific permission. An admin-only
+  // permission (permissionKeys.ts) is refused even if a grant exists.
+  if (isAdminOnlyPermission(permissionKey) || !(await employees.hasPermission(db, userId, permissionKey))) {
     return { authorized: false, error: `Missing permission: ${permissionKey}`, status: 403 }
   }
 

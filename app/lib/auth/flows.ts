@@ -64,10 +64,18 @@ async function record(
   extra: Record<string, unknown> = {}
 ): Promise<void> {
   // The address and browser in their own columns now (not in metadata).
+  // Sign-in runs before anyone is known, so the entry is given the account's
+  // own company and TMC: their admins then see their people's sign-ins, failed
+  // ones included. A platform admin's account has neither, and stays the
+  // platform's to read.
+  const tenant = await employees.tenantOf(q, accountId)
   await recordAudit(q, action, {
     entityType: 'account',
     entityId: accountId,
     actorId,
+    subjectEmployeeId: tenant ? accountId : null,
+    clientId: tenant?.client_id ?? null,
+    tmcId: tenant?.tmc_id ?? null,
     ...(meta ? { ip: meta.ip, userAgent: meta.userAgent } : {}),
     metadata: extra,
   })

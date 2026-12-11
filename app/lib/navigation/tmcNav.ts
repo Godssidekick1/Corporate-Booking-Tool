@@ -34,6 +34,9 @@ export const PRIMARY_NAV: NavItem[] = [
   // rather than under Configurations. TMC admins always see it.
   { label: 'Book travel',    href: '/tmc/book',         icon: 'flight', permission: 'book_on_behalf' },
   { label: 'Reports',        href: '/tmc/reports',        icon: 'assessment', permission: 'view_reports' },
+  // Who did what, across the TMC and its clients. TMC admins only for now
+  // (view_audit is adminOnly in permissionKeys.ts).
+  { label: 'Audit trail',    href: '/tmc/audit',          icon: 'history', permission: 'view_audit' },
   { label: 'Configurations', href: '/tmc/configurations', icon: 'settings' },
 ]
 

@@ -24,6 +24,15 @@ export async function accessProfile(db: Queryable, employeeId: string): Promise<
     select role, tmc_id, status from employees where id = ${employeeId}`)
 }
 
+// The company and TMC an employee belongs to (a company employee's TMC is
+// their company's). For audit entries written before anyone is signed in.
+export async function tenantOf(db: Queryable, employeeId: string): Promise<{ client_id: string | null; tmc_id: string | null } | null> {
+  return maybeOne(db, sql`
+    select e.client_id, coalesce(e.tmc_id, c.tmc_id) as tmc_id
+    from employees e left join clients c on c.id = e.client_id
+    where e.id = ${employeeId}`)
+}
+
 export async function hasPermission(db: Queryable, employeeId: string, permissionKey: string): Promise<boolean> {
   const row = await maybeOne<{ ok: boolean }>(db, sql`
     select true as ok from employee_permissions
