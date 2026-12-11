@@ -25,6 +25,8 @@
     "demo:seed": "node scripts/demo-tmc.mjs seed",
     "demo:remove": "node scripts/demo-tmc.mjs remove",
     "platform:admin": "node scripts/platform-admin.mjs",
+    "audit:seal": "node scripts/audit-seal.mjs seal",
+    "audit:verify": "node scripts/audit-seal.mjs verify",
     "ocr:assets": "node scripts/copy-ocr-assets.mjs"
   },
   "dependencies": {

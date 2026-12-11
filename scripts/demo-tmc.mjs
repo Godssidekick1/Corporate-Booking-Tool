@@ -663,6 +663,9 @@ async function remove() {
     await c.query(`set local cbt.audit_maintenance = 'on'`)
     await c.query(`delete from audit_log where user_id in (select id from r_people)
       or tmc_id = $1 or client_id in (select id from clients where tmc_id = $1)`, [tmc])
+    // The days just changed no longer match their seals: clear the seals, and
+    // the server seals the log again as it now stands (app/lib/audit/sealTimer.ts).
+    await c.query(`delete from audit_checkpoints`)
     await c.query(`delete from auth_attempts where key like '%demo%.example.test%'`)
     await c.query(`delete from sessions where account_id in (select id from r_people)`)
     await c.query(`delete from auth_tokens where account_id in (select id from r_people)`)
