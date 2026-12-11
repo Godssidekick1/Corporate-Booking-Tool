@@ -232,6 +232,8 @@ for (const [table, column] of [['bookings', 'traveler_snapshot'], ['employees', 
     await db.query(`update audit_log set metadata = $1::jsonb where id = $2`, [JSON.stringify(withoutAddress(scrubEmailsDeep(row.v) ?? {})), row.id])
   }
   console.log(`scrubbed audit_log.metadata: ${rows.length} rows`)
+  // The scrubbed copy no longer matches the seals of the original.
+  await db.query(`delete from audit_checkpoints`)
 }
 
 // ── 3. Verify ────────────────────────────────────────────────────────────────

@@ -284,3 +284,19 @@ export async function namesFor(
 export async function tmcOptions(db: Queryable): Promise<{ id: string; name: string }[]> {
   return many(db, sql`select id, name from tmcs order by name, id`)
 }
+
+// ── Seals (20261211000000_audit_checkpoints) ─────────────────────────────────
+// Each complete India day of the log sealed with a hash chained to the day
+// before; audit_verify() recomputes them. Both run in the database, so the
+// hash is made one way only. Owns: audit_checkpoints (append-only).
+
+// Seals every complete day not yet sealed; returns how many.
+export async function sealDue(db: Queryable): Promise<number> {
+  return (await many<{ d: string }>(db, sql`select audit_seal() as d`)).length
+}
+
+export interface SealCheck { day: string; ok: boolean; row_count: number; reason: string | null }
+
+export async function verifySeals(db: Queryable): Promise<SealCheck[]> {
+  return many<SealCheck>(db, sql`select day::text as day, ok, row_count, reason from audit_verify()`)
+}

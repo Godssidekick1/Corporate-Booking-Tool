@@ -292,6 +292,7 @@ d('schema', () => {
     refund_attachments: 'part of refund.*', policy_rules: 'policy.rules_saved (one entry per version)',
     // The log and its own settings
     audit_log: 'the log itself', audit_config_columns: 'changed only by migrations',
+    audit_checkpoints: 'the seals of the log',
   }
 
   it('every table either records its changes or says why not', async () => {
@@ -342,6 +343,41 @@ d('schema', () => {
       await owner.query(`update clients set guest_bookings_allowed = false where id = $1`, [client.id])
       const { rows: [{ n }] } = await owner.query(`select count(*)::int as n from audit_log where entity_id = $1`, [client.id])
       expect(n).toBe(4)
+    } finally {
+      await owner.query('rollback').catch(() => {})
+      await owner.end()
+    }
+  })
+
+  // ── Seals (20261211000000_audit_checkpoints) ──────────────────────────────
+  it('the audit trail: a sealed day that is changed afterwards fails verification, and names the day', async () => {
+    const owner = new pg.Client({ connectionString: testOwnerUrl() })
+    await owner.connect()
+    try {
+      await owner.query('begin')
+      // An entry three days ago, then seal (days end 15 minutes after midnight, India time).
+      const { rows: [e] } = await owner.query(`
+        insert into audit_log (action, category, entity_type, entity_id, created_at)
+        values ('auth.signin', 'auth', 'account', gen_random_uuid(), now() - interval '3 days') returning id`)
+      await owner.query(`set local cbt.audit_maintenance = 'on'`)
+      await owner.query(`delete from audit_checkpoints`)
+      await owner.query(`set local cbt.audit_maintenance = 'off'`)
+      const sealed = await owner.query(`select audit_seal()`)
+      expect(sealed.rows.length).toBeGreaterThan(0)
+      expect((await owner.query(`select count(*)::int as n from audit_verify() where not ok`)).rows[0].n).toBe(0)
+
+      // Changed behind the guard's back: verification names that day.
+      await owner.query(`set local cbt.audit_maintenance = 'on'`)
+      await owner.query(`update audit_log set action = 'auth.signout' where id = $1`, [e.id])
+      const bad = await owner.query(`select day::text, reason from audit_verify() where not ok`)
+      expect(bad.rows).toHaveLength(1)
+      expect(bad.rows[0].reason).toMatch(/changed since sealing/)
+
+      // And a seal itself cannot be changed.
+      await owner.query(`set local cbt.audit_maintenance = 'off'`)
+      await owner.query('savepoint s')
+      await expect(owner.query(`update audit_checkpoints set hash = hash`)).rejects.toThrow(/append-only/)
+      await owner.query('rollback to savepoint s')
     } finally {
       await owner.query('rollback').catch(() => {})
       await owner.end()
