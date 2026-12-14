@@ -51,7 +51,9 @@ export default function TmcProfilePage() {
   const [activity, setActivity] = useState<Activity | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  // A form's outcome, shown under that form rather than at the top of the page,
+  // where it was out of sight of the button just pressed.
+  const [note, setNote] = useState<{ at: 'name' | 'password'; ok: boolean; text: string } | null>(null)
 
   const [name, setName] = useState('')
   const [savingName, setSavingName] = useState(false)
@@ -79,24 +81,25 @@ export default function TmcProfilePage() {
 
   async function saveName(e: React.FormEvent) {
     e.preventDefault()
-    setSavingName(true); setError(''); setSuccess('')
+    setSavingName(true); setNote(null)
     try {
       const d = await fetch('/api/tmc/profile', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fullName: name }),
       }).then(r => r.json())
-      if (!d.ok) { setError(d.error || 'Could not save your name.'); return }
+      if (!d.ok) { setNote({ at: 'name', ok: false, text: d.error || 'Could not save your name.' }); return }
       setAccount(prev => (prev ? { ...prev, fullName: d.fullName } : prev))
-      setSuccess('Name updated.')
+      setNote({ at: 'name', ok: true, text: 'Name updated.' })
     } finally { setSavingName(false) }
   }
 
   async function changePassword(e: React.FormEvent) {
     e.preventDefault()
-    setError(''); setSuccess('')
+    setNote(null)
+    const fail = (text: string) => setNote({ at: 'password', ok: false, text })
 
-    if (password.length < 8) { setError('Password must be at least 8 characters.'); return }
-    if (password !== confirmPassword) { setError('Passwords do not match.'); return }
+    if (password.length < 8) { fail('Password must be at least 8 characters.'); return }
+    if (password !== confirmPassword) { fail('Passwords do not match.'); return }
 
     setSavingPassword(true)
     try {
@@ -112,12 +115,12 @@ export default function TmcProfilePage() {
         body: JSON.stringify({ sealed }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) { setError(data.error || 'Could not change your password.'); return }
+      if (!res.ok) { fail(data.error || 'Could not change your password.'); return }
       setCurrentPassword(''); setPassword(''); setConfirmPassword('')
-      setSuccess('Password changed. You have been signed out everywhere else.')
+      setNote({ at: 'password', ok: true, text: 'Password changed. You have been signed out everywhere else.' })
     } catch (err) {
       // A seal that could not be made (no secure connection) or no network.
-      setError(err instanceof Error && err.message ? err.message : 'Could not change your password. Check your connection and try again.')
+      fail(err instanceof Error && err.message ? err.message : 'Could not change your password. Check your connection and try again.')
     } finally { setSavingPassword(false) }
   }
 
@@ -147,7 +150,6 @@ export default function TmcProfilePage() {
       </div>
 
       {error && <div style={s.errorBanner}>⚠ {error}</div>}
-      {success && <div style={s.successBanner}>✓ {success}</div>}
 
       {/* ── Account ────────────────────────────────────────────────── */}
       <section style={s.card}>
@@ -170,6 +172,7 @@ export default function TmcProfilePage() {
             {savingName ? 'Saving…' : 'Save'}
           </button>
         </form>
+        {note?.at === 'name' && <FormNote ok={note.ok} text={note.text} />}
 
         <dl style={s.defList}>
           <Detail label="Email" value={account.email} hint="Contact your TMC admin to change this" />
@@ -282,9 +285,14 @@ export default function TmcProfilePage() {
             {savingPassword ? 'Changing…' : 'Change password'}
           </button>
         </form>
+        {note?.at === 'password' && <FormNote ok={note.ok} text={note.text} />}
       </section>
     </div>
   )
+}
+
+function FormNote({ ok, text }: { ok: boolean; text: string }) {
+  return <div role={ok ? 'status' : 'alert'} style={{ ...(ok ? s.successBanner : s.errorBanner), margin: '10px 0 0' }}>{ok ? '✓' : '⚠'} {text}</div>
 }
 
 function Detail({ label, value, hint }: { label: string; value: string; hint?: string }) {

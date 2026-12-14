@@ -88,7 +88,9 @@ export default function CorporateSettingsPage() {
   const [policyLinks, setPolicyLinks] = useState<PolicyLink[]>([])
   const [approvalDefaults, setApprovalDefaults] = useState<Record<string, string | null>>({})
   const [gstCount, setGstCount] = useState<number | undefined>(undefined)
-  const [resetNote, setResetNote] = useState('')
+  // The outcome of "Send reset", shown under that admin's row, not at the top
+  // of the page where it was out of sight of the button.
+  const [resetNote, setResetNote] = useState<{ id: string; ok: boolean; text: string } | null>(null)
 
   function set<K extends keyof Client>(key: K, value: Client[K]) {
     setForm(prev => ({ ...prev, [key]: value }))
@@ -186,14 +188,13 @@ export default function CorporateSettingsPage() {
       confirmLabel: 'Send reset link',
     }))) return
 
-    setResetNote('')
+    setResetNote(null)
     const d = await fetch(`/api/tmc/clients/${clientId}/admin-access`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ employeeId: admin.id }),
-    }).then(r => r.json())
+    }).then(r => r.json()).catch(() => ({ ok: false, error: 'Could not send the reset. Check your connection and try again.' }))
 
-    if (!d.ok) { setError(d.error || 'Could not send the reset.'); return }
-    setResetNote(d.message)
+    setResetNote({ id: admin.id, ok: !!d.ok, text: d.ok ? d.message : d.error || 'Could not send the reset.' })
   }
 
   if (loading) return <div className="page-frame medium" style={s.root}><SkeletonHeader /><SkeletonTabs count={6} /><SkeletonRecord /></div>
@@ -417,11 +418,15 @@ export default function CorporateSettingsPage() {
                   <span style={s.linkName}>{a.full_name}</span>
                   <span style={s.muted}>{a.email} · {a.status}</span>
                   <button onClick={() => sendReset(a)} style={s.ghostBtn}>Send reset</button>
+                  {resetNote?.id === a.id && (
+                    <p role={resetNote.ok ? 'status' : 'alert'} style={{ ...(resetNote.ok ? s.successNote : s.errorNote), flexBasis: '100%', margin: '4px 0 0' }}>
+                      {resetNote.text}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          {resetNote && <p style={s.successNote}>{resetNote}</p>}
           <p style={s.hint}>
             To make someone a corporate admin, or remove one, open them in{' '}
             <Link href={`/tmc/configurations/traveller-profiles?client=${clientId}&admins=1`}>Traveller profiles</Link>.

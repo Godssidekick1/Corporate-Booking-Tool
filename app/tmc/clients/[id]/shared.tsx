@@ -145,6 +145,7 @@ export const s: Record<string, React.CSSProperties> = {
   legacyNote: { fontSize: 11.5, color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: 7, padding: '10px 12px', margin: '14px 0 0', lineHeight: 1.6 },
   warnNote: { fontSize: 11.5, color: '#92400E', background: '#FEF3C7', border: '1px solid #FDE68A', borderRadius: 7, padding: '9px 12px', margin: '10px 0 0', lineHeight: 1.6 },
   successNote: { fontSize: 12, color: '#065F46', background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: 7, padding: '9px 12px', margin: '12px 0 0' },
+  errorNote: { fontSize: 12, color: '#991B1B', background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 7, padding: '9px 12px', margin: '12px 0 0' },
 
   tableWrap: { border: '1px solid #E5E7EB', borderRadius: 8, overflowX: 'auto' },
   table: { borderCollapse: 'collapse', width: '100%', minWidth: 720 },
