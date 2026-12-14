@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import AddClientForm from './AddClientForm'
 import { canAccess } from '@/app/lib/permissions/canAccess'
 import Pagination from '@/app/components/Pagination'
@@ -171,8 +172,9 @@ function DashboardStats() {
         <Tile
           label="Yet to book"
           value={dormant}
-          sub={dormant > 0 ? 'worth a nudge' : 'everyone is active'}
+          sub={dormant > 0 ? 'worth a nudge: see who →' : 'everyone has booked · see who has gone quiet →'}
           warn={dormant > 0}
+          href="/tmc/dashboard/yet-to-book"
         />
       </div>
 
@@ -248,19 +250,21 @@ function DashboardStats() {
   )
 }
 
-function Tile({ label, value, sub, warn }: {
+function Tile({ label, value, sub, warn, href }: {
   label: string
   value: string | number
   sub?: string
   warn?: boolean
+  href?: string
 }) {
-  return (
-    <div style={{ ...st.tile, border: `1px solid ${warn ? '#FDE68A' : '#E5E7EB'}` }}>
+  const body = (
+    <div style={{ ...st.tile, border: `1px solid ${warn ? '#FDE68A' : '#E5E7EB'}`, ...(href ? { cursor: 'pointer', height: '100%' } : {}) }}>
       <span style={st.tileLabel}>{label}</span>
       <span style={{ ...st.tileValue, color: warn ? '#92400E' : '#0A0A14' }}>{value}</span>
       {sub && <span style={st.tileSub}>{sub}</span>}
     </div>
   )
+  return href ? <Link href={href} style={{ textDecoration: 'none' }}>{body}</Link> : body
 }
 
 const st: Record<string, React.CSSProperties> = {

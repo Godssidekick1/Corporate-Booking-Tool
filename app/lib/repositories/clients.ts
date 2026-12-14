@@ -164,6 +164,69 @@ export async function portfolio(
   }
 }
 
+// ── Yet to book ──────────────────────────────────────────────────────────────
+// The clients worth a nudge, for the dashboard's "Yet to book" tile:
+//   never  no booking at all (the tile's count), the longest-waiting first;
+//   quiet  booked before, but nothing since `quietSince`, the longest-quiet first.
+// With each, its active company admins (whom to write to) and the ids of its
+// people, so the caller can ask when any of them last signed in.
+
+export type NudgeTab = 'never' | 'quiet'
+
+export interface NudgeClient {
+  clientId: string
+  name: string
+  onboardedAt: string
+  travellers: number
+  bookings: number
+  lastBookingAt: string | null
+  admins: { name: string; email: string }[]
+  people: string[]
+}
+
+export async function yetToBook(
+  db: Queryable, tmcId: string, accessibleIds: readonly string[] | null, tab: NudgeTab, quietSince: string, params: PageParams
+): Promise<{ counts: Record<NudgeTab, number>; clients: NudgeClient[] }> {
+  const rows = await many<NudgeClient & { t_never: number; t_quiet: number; clientId: string | null }>(db, sql`
+    with c as (
+      select id, name, created_at from clients
+      where tmc_id = ${tmcId}
+      ${accessibleIds !== null ? sql`and id = any(${[...accessibleIds]})` : empty}
+    ),
+    b as (
+      select client_id, count(*) as n, max(created_at) as last
+      from bookings where client_id in (select id from c) group by client_id
+    ),
+    k as materialized (
+      select c.id, c.name, c.created_at, coalesce(b.n, 0)::int as bookings, b.last
+      from c left join b on b.client_id = c.id
+    ),
+    t as (
+      select count(*) filter (where bookings = 0)::int as t_never,
+             count(*) filter (where bookings > 0 and last < ${quietSince})::int as t_quiet
+      from k
+    )
+    select t.*, p.* from t left join lateral (
+      select k.id as "clientId", k.name, k.created_at as "onboardedAt", k.bookings, k.last as "lastBookingAt",
+             (select count(*)::int from employees e where e.client_id = k.id and e.status <> 'deactivated') as travellers,
+             (select coalesce(json_agg(json_build_object('name', e.full_name, 'email', e.email) order by e.full_name), '[]'::json)
+                from employees e where e.client_id = k.id and e.role = 'admin' and e.status = 'active') as admins,
+             (select coalesce(array_agg(e.id::text), '{}'::text[])
+                from employees e where e.client_id = k.id and e.status <> 'deactivated') as people
+      from k
+      where ${tab === 'never' ? sql`k.bookings = 0` : sql`k.bookings > 0 and k.last < ${quietSince}`}
+      order by ${tab === 'never' ? sql`k.created_at, k.id` : sql`k.last, k.id`}
+      ${page(params)}
+    ) p on true`)
+  return {
+    counts: { never: rows[0]?.t_never ?? 0, quiet: rows[0]?.t_quiet ?? 0 },
+    clients: rows.filter(r => r.clientId !== null).map(r => ({
+      clientId: r.clientId as string, name: r.name, onboardedAt: r.onboardedAt, travellers: r.travellers,
+      bookings: r.bookings, lastBookingAt: r.lastBookingAt, admins: r.admins, people: r.people,
+    })),
+  }
+}
+
 // Bookings per week, for the weeks starting at each of `weekStarts`.
 export async function portfolioTrend(
   db: Queryable, tmcId: string, accessibleIds: readonly string[] | null, weekStarts: readonly string[]

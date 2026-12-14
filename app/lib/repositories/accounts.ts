@@ -32,6 +32,16 @@ export async function byId(db: Queryable, id: string): Promise<AccountCredential
     from accounts where id = ${id}`)
 }
 
+// When each of these people last signed in (null: never). For the TMC's
+// "Yet to book" list: the ids come from a tenant-scoped read of employees, so
+// this reveals nothing about anyone the caller could not already see.
+export async function lastSignIns(db: Queryable, ids: readonly string[]): Promise<Map<string, string | null>> {
+  if (!ids.length) return new Map()
+  const rows = await many<{ id: string; last_sign_in_at: string | null }>(onSystem(db), sql`
+    select id::text, last_sign_in_at from accounts where id = any(${[...ids]}::uuid[])`)
+  return new Map(rows.map(r => [r.id, r.last_sign_in_at]))
+}
+
 export interface NewAccount {
   id: string
   email: string
