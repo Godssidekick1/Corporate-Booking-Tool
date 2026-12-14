@@ -72,3 +72,8 @@ demo-logins.txt
 # Claude Code runtime state
 .claude/scheduled_tasks.lock
 .claude/settings.local.json
+
+
+*.dump
+setup.ps1
+setup.ps1
