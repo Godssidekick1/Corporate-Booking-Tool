@@ -173,7 +173,7 @@ const s: Record<string, React.CSSProperties> = {
   sub: { fontSize: 13, color: '#6B7280', margin: '0 0 16px', maxWidth: 720 },
   tabs: { display: 'flex', gap: 8 },
   tab: { padding: '7px 14px', borderRadius: 999, border: '1px solid #E5E7EB', background: '#fff', fontSize: 13, color: '#374151', cursor: 'pointer' },
-  tabOn: { background: '#111827', borderColor: '#111827', color: '#fff' },
+  tabOn: { background: '#111827', border: '1px solid #111827', color: '#fff' },
   hint: { fontSize: 12, color: '#9CA3AF', margin: '8px 0 12px' },
   error: { background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: 8, padding: '10px 14px', fontSize: 13, marginBottom: 12 },
   card: { background: '#fff', border: '1px solid #E5E7EB', borderRadius: 12, padding: 20 },
