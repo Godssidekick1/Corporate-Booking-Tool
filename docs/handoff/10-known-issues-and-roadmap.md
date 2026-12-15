@@ -22,6 +22,12 @@ page is a summary of them as of 8 December 2026.
 | GST treatment of refunds confirmed by the TMC's finance team | TMC finance | See `app/lib/refunds/compute.ts` header |
 | Monitoring of `/api/health` with alerts | Us / IT | |
 | Decide: do SMEs sign up by themselves, or does the TMC onboard each one? | COO | |
+| Audit trail: how long to keep it (plan: 8 years, nothing deleted) | Legal | Deleting old entries breaks their seals. [05·8](05-features/08-audit-trail.md) |
+| Audit trail: record what the database owner does (pgAudit, free, or `log_statement = 'mod'` for the owner role) | Mentor / IT | Without it, an owner's direct change shows as "The system", and turning triggers off is not recorded |
+| Audit trail: a write-once outside copy of each day's seal (S3 Object Lock or similar) | Mentor (paid) | Without it, an owner who rewrites the log and every seal is not detected |
+| The migration owner needs superuser or `pg_read_all_stats` | Mentor | So sealing sees every open transaction before sealing a day |
+| Disk encryption on the database server | Amadeus IT | Only the Amadeus password is encrypted by the app; passports and the rest rely on the disk |
+| Schedule `npm run audit:verify` and alert on exit code 1 | Us / IT | It exits 1 when a sealed day no longer matches |
 
 ## Open questions for the flight provider
 

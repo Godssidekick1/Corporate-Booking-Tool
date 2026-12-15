@@ -113,6 +113,7 @@ the top, then search for what you need rather than reading top to bottom.
 | | · [Money: commercials, deal codes, payment, cancellation and refunds](05-features/05-money-and-refunds.md) | |
 | | · [Expenses and the receipt reader (OCR)](05-features/06-expenses-and-ocr.md) | |
 | | · [Reports, trips, email and smaller pieces](05-features/07-reports-trips-and-the-rest.md) | |
+| | · [The audit trail](05-features/08-audit-trail.md) | |
 | 06 | [Testing](06-testing.md) | Before you change anything, and before you commit |
 | 07 | [Debugging and operations](07-debugging-and-operations.md) | When something breaks, and when you deploy |
 | 08 | [History and design decisions](08-history-and-decisions.md) | To understand *why* the code is the way it is |

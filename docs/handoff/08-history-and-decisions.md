@@ -4,7 +4,7 @@ Why the code is the way it is. The decisions below are taken from the
 code's own comments, the commit messages and the docs, not reconstructed
 after the fact.
 
-## Timeline: 513 commits, 6 July to 3 December 2026
+## Timeline: about 530 commits, 6 July to 15 December 2026
 
 | When | Phase | What happened |
 |---|---|---|
@@ -14,7 +14,7 @@ after the fact.
 | **21 to 27 Sep** | **Leaving Supabase** | Schema captured into git; every one of the PostgREST call sites inventoried; a compatibility **shim**; type parsers to keep values identical; every route's behaviour **recorded as tests on the shim**; each area moved onto repositories; the shim deleted (24 Sep); a migration runner (25 Sep); **our own sign-in** (25 to 27 Sep). Supabase gone |
 | **Oct** (95) | **Hardening, scale, and the booking rules** | Everyone gets a login; places and airports; the restricted `cbt_app` role and tests run as it (8 Oct); the **cross-tenant leak sweep** (8 to 9 Oct); the **scale harness** at 10,000 clients and indexes; **row-level security** in the database (12 Oct); **book on behalf** (12 to 13 Oct); trips and their sign-off (16 Oct); policy controls and the three outcomes (19 to 21 Oct); reports and the dashboard from real figures (22 Oct) |
 | **Nov** (110) | **Towards production** | Dependency security updates and foreign-key indexes (2 Nov); the COO's demo and the **go-live checklist** (4 Nov); **cancellation** (5 Nov); **refunds** and credit notes (10 Nov); round-trip pairs; fare rules on their own request; passenger checks as airlines apply them; re-approval when a fare rises; approvers see cheaper options; **sealed sign-in** v1 to v3 (19 to 25 Nov); the **IIS deployment package** (20 Nov); provider credentials in the database (26 Nov); the **receipt reader and expenses** (27 Nov to 1 Dec) |
-| **Dec** | **Handover** | Built on a fresh laptop with a local PostgreSQL; receipt reader fixes; this handbook |
+| **Dec** | **Audit trail and handover** | Built on a fresh laptop with a local PostgreSQL; receipt reader fixes; this handbook (3 Dec); one fare = one booking, trip claims, approvals search and bulk decisions (10 Dec); the **audit trail** in four iterations: append-only log, database-recorded changes, the two screens, daily seals (10 to 11 Dec); the "Yet to book" list (14 Dec); handed to a colleague from a database dump, and merged to `main` (15 Dec) |
 
 ## Decision records
 
@@ -149,6 +149,122 @@ Each: the situation, the options, what was chosen, why, and what it costs.
 - **Why:** escalation is a matter of time passing, which no request notices;
   a host scheduler was one more thing to operate. Several servers are safe
   because each approval is claimed by one conditional update.
+
+### D16 · Business rules in the app, guarantees in the database
+- **Situation:** "why repositories and not stored procedures?" Both put SQL
+  somewhere; the question is where the *logic* lives.
+- **Options:** business logic in stored procedures (PL/pgSQL), called from a
+  thin app; logic in TypeScript with SQL in repositories; a mix.
+- **Chosen:** a deliberate mix with one rule. **If it must hold for every
+  write, whoever makes it, it is in the database:** row-level security, the
+  audit trigger and append-only guards, the seal functions, the triggers that
+  fill `tmc_id`, constraints. **If it is a business decision that changes
+  when the business changes, it is in TypeScript:** policy, approvals,
+  pricing, refunds, expenses (pure functions, see D7), with SQL in
+  `app/lib/repositories` (D3).
+- **Why:** pure functions are tested in milliseconds without a database
+  (hundreds of tests); TypeScript shares types with the API and the pages and
+  gives stack traces and breakpoints; a rule change is an app release, not a
+  database migration; far more developers can read TypeScript than PL/pgSQL.
+  Procedures typed into pgAdmin also live outside git; even our database
+  functions are written only in migration files.
+- **What we kept from the stored-procedure argument:** performance (heavy
+  work is one set-based query per screen, measured at 10,000 clients) and
+  security (parameterised queries only, a restricted login, RLS, and
+  `SECURITY DEFINER` functions for the few privileged operations, such as
+  sealing).
+- **Cost:** two places to look, so the rule above has to be known; a few
+  multi-step writes manage their transaction in app code. If a second
+  application ever writes to this database directly, it bypasses the
+  TypeScript rules (the database-level ones still protect the data); the
+  answer then is for it to call this app's API.
+
+### D17 · The audit trail: append-only, two ways in, ids not names, no foreign keys
+- **Situation (Dec 2026):** the old `audit_log` was written ad hoc, could be
+  edited, and once cascaded away when a client was deleted.
+- **Chosen:** ([05·8](05-features/08-audit-trail.md)) the database refuses
+  any edit or deletion of the log; **business events** are written by the
+  app with their reasons, inside the same transaction as the change;
+  **settings changes** are written by a database trigger on 35 tables, so
+  nothing can forget to record one; each entry has a visibility
+  (client / TMC / platform) that RLS enforces; the log stores **ids only**
+  and the screen builds sentences with today's names.
+- **Why:** an audit trail that the app can edit proves nothing; triggers
+  catch every path, including ones not written yet; ids instead of names
+  means erasing a person (DPDP Act) removes their name everywhere without
+  touching history.
+- **Why no foreign keys:** cascade deletes history with its subject; set-null
+  edits entries (refused by the guard, and it breaks seals); restrict makes
+  people and companies undeletable. So the ids are plain indexed columns, and
+  a deleted person reads as "a former user".
+- **Cost:** a wrong id cannot be caught by the database at write time (low
+  risk: only our own code writes entries, from rows it just read); the
+  database owner can still act unrecorded (D18, and [10](10-known-issues-and-roadmap.md)).
+
+### D18 · Tamper evidence: daily seals chained by SHA-256
+- **Options:** nothing beyond append-only; a hash per entry (a chain through
+  every row); a hash per day, chained; an external write-once store.
+- **Chosen:** one seal per complete India day, chained to the day before,
+  computed by one database function used for sealing and checking alike;
+  sealed on the server's own timer; `npm run audit:verify` to check.
+- **Why per day, not per row:** a per-row chain makes every write wait for
+  the previous row's hash (a bottleneck and a lock on the hottest table),
+  and late-committing transactions would break it constantly. A daily seal
+  costs nothing on the write path and still names the day that changed.
+- **Why wait before sealing:** an entry's time is when its transaction
+  *began*, so it can land after midnight; a day waits 15 minutes and for
+  every older transaction to finish, or a slow write would look like
+  tampering.
+- **Cost / limit:** the seals are in the same database, so an owner who
+  rewrites the log *and* every seal is not detected. A write-once external
+  copy of each seal (about 200 bytes a day) closes that; it is a paid option
+  left to the mentor.
+
+### D19 · Cryptography: the right tool for each secret
+| What | Algorithm | Why this one |
+|---|---|---|
+| User passwords | **Argon2id** (19 MiB, 2 passes), per-password salt | Memory-hard and slow on purpose; OWASP's first choice. Replaced bcrypt, which is not memory-hard and silently ignores input past 72 bytes |
+| Session cookies, invite and reset links | **256 random bits**, stored as **SHA-256** | The value is random, so a fast hash is enough; a leaked table holds nothing usable |
+| Sign-in in transit | **ECDH P-256 → HKDF → AES-256-GCM**, padded (D6) | Passwords never appear as text in proxies' or tools' logs |
+| The Amadeus password at rest | **AES-256-GCM**, key outside the database (D14) | Must be recoverable to send to Amadeus, so encryption, not hashing; GCM detects tampering; a key id tells a wrong key from damage |
+| Audit seals, receipt duplicates | **SHA-256** | Fingerprints for detecting change, not for hiding data |
+| Browser ↔ server, app ↔ database | **TLS** (HSTS on in production) | Everything on the wire |
+- **Not encrypted by the app:** other data at rest, passports included. They
+  rely on RLS, the restricted login, masking, and the server's disk
+  encryption (an IT setting).
+- **Not verified yet:** the database's TLS certificate, unless
+  `DATABASE_CA_CERT` is set (the app logs a warning).
+- **Y2K38:** not exposed. Every timestamp is `timestamptz` (64-bit,
+  microseconds, to the year 294,276) or a JavaScript `Date` (64-bit), on
+  64-bit Node and Windows.
+
+### D20 · PostgreSQL
+- **Situation:** PostgreSQL was a given: Supabase is PostgreSQL, and the
+  target was the company's own PostgreSQL server (D2).
+- **Why it fits anyway:** row-level security, which the whole isolation
+  design rests on (D4); real transactions and constraints for money (credit
+  notes without gaps, refunds); `jsonb` for flexible parts (audit details,
+  receipt evidence) next to strict relational tables; triggers and functions
+  for the guarantees in D16 to D18; free, with no licence per core;
+  runs the same on a laptop and the company's server.
+- **Checked rather than assumed:** the scale harness at 10,009 clients, as
+  the restricted role under RLS, before relying on it.
+- **Alternatives and why not:** MySQL has no row-level security; SQL Server
+  has it but costs licences and the company runs PostgreSQL; a document
+  database (MongoDB) suits neither the money (multi-row transactions,
+  constraints) nor the relational masters (bands, chains, assignments).
+
+### D21 · Nudging clients by an email link, not by sending from the app
+- **Situation:** the dashboard counted clients who had never booked, with
+  no way to act on it.
+- **Chosen:** a list ("Yet to book": never booked, or quiet for 60 days)
+  whose Email button is a `mailto:` link to the client's admins with a
+  short message to edit.
+- **Why:** it comes from the TMC person's own mailbox, so replies reach
+  them and their Sent folder is the record; nothing to build or run on the
+  server (no templates, sending, bounces or unsubscribes); free.
+- **Cost:** the app cannot know an email was sent; a "nudged on" marker
+  would need a button.
 
 ## The hard problems, as stories
 
