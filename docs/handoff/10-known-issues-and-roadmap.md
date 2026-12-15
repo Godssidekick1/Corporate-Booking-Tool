@@ -6,6 +6,23 @@ Sources: [docs/go-live-checklist.md](../go-live-checklist.md),
 in the code while writing this handbook. Keep those three docs current; this
 page is a summary of them as of 8 December 2026.
 
+## Handover checklist (15 December 2026)
+
+What has to happen for the project to change hands cleanly, separate from
+going live.
+
+| # | Item | Who | Notes |
+|---|---|---|---|
+| 1 | **Move the GitHub repository to the company**, or make the mentor an admin | Ayush, mentor | It is on a personal account (`Godssidekick1/Corporate-Booking-Tool`). GitHub: Settings → General → Transfer ownership, to a company organisation. Until then the company's access depends on one person |
+| 2 | **Send the mentor the database update kit and a fresh deploy package** | Ayush | UAT was restored from the 20 Nov dump and lacks 7 migrations (provider credentials, expenses, `drop_trip_expenses`, `expense_alcohol`, the three audit ones). `npm run db:update-kit -- 2026-11-21` builds one kit (already-applied files are skipped), then `npm run release` for the code; the audit migrations and their code must go together |
+| 3 | **Platform admin accounts for the people taking over** | Mentor / colleague | `npm run platform:admin` on each environment; remove or hand over `platform_admin1@example.com` |
+| 4 | **Secrets written down somewhere safe, not in chat** | Mentor | Per environment: `PROVIDER_CREDENTIALS_KEY` (losing it means re-entering the Amadeus password), `INTERNAL_API_SECRET`, the database passwords. A password manager or vault |
+| 5 | **Amadeus UAT credentials: whose are they?** | Mentor | If issued to Ayush, have them reissued or rotated, then saved in `/platform` |
+| 6 | **Open questions to the provider** | Mentor / colleague | The error-code and status lists ([provider-questions.md](../provider-questions.md) §6); the cancel refused with reference 29EB1CC7 |
+| 7 | **Decisions waiting on the mentor** | Mentor | Fake-receipt checks (free: proof of payment above a limit, random audits, the e-invoice QR; paid: GSTIN lookup, maps vendor lookup); the paid options in the audit trail and OCR |
+| 8 | **Walk the colleague through the handbook** | Ayush | Start at [README](README.md), then 03, 05·2, 08 |
+| 9 | **Delete local copies of data from personal machines** | Ayush | Database dumps (`Downloads\CBT-handover-*`, `Documents\CBT-SMEs-LastBackup`), `.env.local`, `demo-logins.txt`, old copies of the project (OneDrive Desktop) |
+
 ## Before production (blocking)
 
 | Item | Owner | Notes |

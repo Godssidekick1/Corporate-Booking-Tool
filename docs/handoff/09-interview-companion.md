@@ -79,6 +79,46 @@ only in `app/lib/repositories`, enforced by ESLint and an architecture test.
 needed exact SQL for RLS and performance, and generated row types give
 compile-time safety. ([08 D3](08-history-and-decisions.md#d3--hand-written-sql-in-one-folder-not-an-orm))
 
+**Why are most pages client components, not server components?** All data
+goes through one surface, the API, and that's what the tests pin down: route
+snapshots, the cross-tenant sweep over every route, the 403 audit. A server
+component reading the database would be a door the sweep doesn't check.
+Cost: a loading state and an extra round trip. Starting again: server
+components for read-only pages, with the sweep extended. ([08 D22](08-history-and-decisions.md#d22--pages-fetch-the-api-instead-of-being-server-components))
+
+**Why no Redis or message queue?** Company Windows servers: every extra
+service is one more thing to install, secure and back up. PostgreSQL holds
+sessions, rate limits, throttles and the provider session; background work
+is timers inside the app with database locks. Redis for sessions and rate
+limits is the first addition at high traffic. ([08 D23](08-history-and-decisions.md#d23--postgresql-for-everything-no-redis-no-queue))
+
+**How does a TMC configure thousands of clients?** Masters built once,
+assigned directly, by bucket or by client group; lookups go through indexed
+assignment tables, and the coverage report is stored and rebuilt when stale
+(21.5 s → 16 ms at 10k clients). ([08 D24](08-history-and-decisions.md#d24--configure-once-assign-many-masters-assignments-and-stored-coverage))
+
+**How does the database know who's asking without passing it everywhere?**
+AsyncLocalStorage holds the request's identity; every query sends it as
+connection settings; a pooled connection is reset when the caller changes;
+a request starts with no scope, so a missed step fails closed. ([08 D25](08-history-and-decisions.md#d25--the-requests-identity-travels-with-it-into-every-query))
+
+**How do schema changes reach each environment?** Forward-only SQL
+migrations, one transaction each, recorded by SHA-256; an edited applied
+file stops the runner. No down-migrations: a fix is a new migration.
+([08 D26](08-history-and-decisions.md#d26--forward-only-migrations-checked-by-hash))
+
+**Why are API credentials in the database and not `.env`?** It was
+asked for, and it's the better fit here: a platform admin changes them in
+the console with a connection test, every server reads one value, the change
+is audited, and it extends to one credential per TMC. The password is
+AES-256-GCM with the key in the environment, so a dump holds nothing usable.
+Admit the limit: the key is still in the environment; a secrets manager
+would be the next step. ([08 D14](08-history-and-decisions.md#d14--provider-credentials-in-the-database-encrypted))
+
+**Roles or permissions?** Permissions: several admins per TMC and role
+names that vary ("branch manager"), so a role is a set of keys, not code;
+`adminOnly` keys can't be granted to counsellors yet. ([08 D27](08-history-and-decisions.md#d27--access-as-permissions-not-roles))
+
 ### Data and multi-tenancy
 **How is tenant isolation enforced?** Twice: queries filter by tenant, and
 PostgreSQL RLS policies read per-connection settings so even an unfiltered

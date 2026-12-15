@@ -144,6 +144,29 @@ Each: the situation, the options, what was chosen, why, and what it costs.
   the db and not env"). A platform admin can change them without a deploy;
   the password is AES-256-GCM with a key outside the database, so a dump holds
   no usable password.
+- **Compared with `.env.local` alone:**
+
+  | | In the database, encrypted | In `.env.local` |
+  |---|---|---|
+  | Changing them | A platform admin, in the console, no restart | Someone with server access edits a file on **every** server and restarts |
+  | Several servers | One value they all read | One copy per server, kept in step by hand |
+  | Who changed it, when | In the audit trail | Not recorded |
+  | Testing before saving | "Test the connection" button | Restart and see |
+  | A stolen database dump | Holds only ciphertext | Not affected |
+  | A stolen server disk | Needs the key (in the env) and the database | The password is there in plain text |
+  | One credential per TMC, later | A row per TMC | Does not fit |
+  | Moving parts | A table, a key, encryption code | None |
+
+- **Honest limit:** the encryption key still lives in the environment, so the
+  environment is not eliminated, only reduced to one secret that rarely
+  changes. Losing the key means re-entering the password (the key id makes
+  that error clear). The step up from both is a **secrets manager**
+  (Azure Key Vault, AWS Secrets Manager, HashiCorp Vault, or Windows DPAPI on
+  the server) holding the key, with access logged.
+- **Verdict:** right for this product, mainly because it is multi-tenant
+  (one row per TMC fits the day TMCs bring their own Amadeus accounts) and is
+  changed by a platform admin, not by whoever has server access. For a single
+  fixed credential managed only by IT, `.env` would be equally fine.
 
 ### D15 · Escalation on the server's own timer
 - **Why:** escalation is a matter of time passing, which no request notices;
@@ -265,6 +288,88 @@ Each: the situation, the options, what was chosen, why, and what it costs.
   server (no templates, sending, bounces or unsubscribes); free.
 - **Cost:** the app cannot know an email was sent; a "nudged on" marker
   would need a button.
+
+### D22 · Pages fetch the API instead of being server components
+- **Situation:** 49 of the 65 pages are client components (`'use client'`)
+  that fetch `/api/...`; the App Router's default would be server components
+  reading data directly.
+- **Why:** every piece of data goes through **one surface, the API**, and
+  that surface is what the tests pin down: route snapshot tests, the
+  cross-tenant sweep that calls every route as another tenant, the 403 audit
+  in `route()`. A server component reading the database directly would be a
+  second door the sweep doesn't walk through. History too: the pages were
+  written against Supabase from the browser, and keeping them as API clients
+  made the move to plain PostgreSQL a data-layer swap behind stable routes.
+- **Cost:** a loading state and an extra round trip on first paint; more
+  JavaScript in the browser. The few server layouts (the `/platform` gate)
+  are where a check must happen before anything renders.
+- **If starting again:** server components for read-only pages, with the
+  sweep extended to cover them.
+
+### D23 · PostgreSQL for everything; no Redis, no queue
+- **Chosen:** sessions, rate limits, sign-in throttles, the provider
+  session, background timers' state, stored coverage reports, the audit
+  trail: all in PostgreSQL. Background work runs on timers inside the app
+  (D15, the audit seals).
+- **Why:** the target is the company's own Windows servers; every extra
+  service (Redis, a queue, a cron host) is one more thing for IT to install,
+  secure, back up and monitor. PostgreSQL already does each job well enough at
+  this size, transactionally, and is backed up with everything else.
+- **Cost:** a session lookup and a rate-limit count are database round trips
+  (a few ms locally); with many servers and heavy traffic, Redis for sessions
+  and rate limits would be the first thing to add.
+
+### D24 · Configure once, assign many: masters, assignments and stored coverage
+- **Situation:** a TMC has thousands of clients, and each needs policies,
+  approval chains, commercial rules, deal codes, forms of payment.
+- **Chosen:** the TMC builds each **master** once and **assigns** it to
+  clients directly, through **buckets**, or through **client groups**;
+  booking-time lookups resolve "which rule reaches this client" through
+  indexed assignment tables ([assignments/reachIndex.ts](../../app/lib/assignments/reachIndex.ts)),
+  and the coverage report (who is covered by what) is **stored and rebuilt
+  when out of date** ([coverage/](../../app/lib/coverage/)).
+- **Why:** editing one master updates every client that uses it; nothing is
+  copied per client. Stored coverage took the report from 21.5 s to 16 ms
+  at 10,009 clients.
+- **Cost:** three ways to reach a client make "why does this rule apply?"
+  harder to answer, hence the coverage report; the rebuild grows with the TMC
+  (2.4 s at 10k clients).
+
+### D25 · The request's identity travels with it, into every query
+- **Chosen:** `route()` starts each request with **no** scope, in
+  AsyncLocalStorage ([db/context.ts](../../app/lib/db/context.ts)); signing
+  in sets the scope (tenant, TMC, client, person, role, request id); the
+  database layer sends those settings with every query, and a pooled
+  connection is reset whenever the caller changes.
+- **Why:** nothing has to pass "who is asking" through every function, yet
+  every query carries it, so RLS and the audit trigger always know. Starting
+  from nothing means a forgotten step fails closed: an empty answer, never
+  another tenant's rows.
+- **Cost:** work outside a request (timers, scripts) must say what it is
+  (`asSystem()`), explicitly.
+
+### D26 · Forward-only migrations, checked by hash
+- **Chosen:** plain `.sql` files in `db/migrations`, applied in order, one
+  transaction each, recorded with their SHA-256; the runner refuses to run if
+  an applied file changed on disk. No down-migrations. A baseline
+  (`schema/baseline.sql`) builds a new database in one step.
+- **Why:** every environment gets exactly the same statements; editing
+  history is caught instead of silently diverging; a fix is a new migration,
+  the way production databases actually change. The update kit
+  (`npm run db:update-kit`) sends a dump-restored database everything it
+  lacks, safely, because already-applied files are skipped.
+- **Cost:** no automatic rollback; undoing is writing the reverse by hand.
+
+### D27 · Access as permissions, not roles
+- **Chosen:** a TMC user's access is a list of permission keys
+  ([permissionKeys.ts](../../app/lib/permissions/permissionKeys.ts)), checked
+  by `requireTmcPermission`; some are marked `adminOnly` (e.g.
+  `view_audit`), so they cannot be granted to a counsellor yet.
+- **Why:** the company expects several admins per TMC and per company, and
+  role names that differ by TMC ("branch manager"). Permissions let a new
+  role be a set of keys, not new code.
+- **Cost:** a role now is a convention over keys; named roles with editable
+  key sets are future work.
 
 ## The hard problems, as stories
 
